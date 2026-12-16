@@ -1,0 +1,1 @@
+"""ChessOpreps FastAPI backend package."""

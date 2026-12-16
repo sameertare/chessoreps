@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: chessopreps-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chessopreps}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chessopreps}
+      POSTGRES_DB: ${POSTGRES_DB:-chessopreps}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./apps/api/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chessopreps} -d ${POSTGRES_DB:-chessopreps}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: chessopreps-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:

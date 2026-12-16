@@ -1,0 +1,145 @@
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import io
+from typing import Any
+
+import chess
+import chess.pgn
+from fsrs import Card, Rating, Scheduler
+
+
+@dataclass
+class ParsedEdge:
+    parent_normalized_fen: str
+    normalized_fen: str
+    move_uci: str
+    move_san: str
+    eco_code: str | None
+    opening_name: str | None
+    theory_comment: str | None
+    nags: list[int] = field(default_factory=list)
+    is_user_move: bool = True
+
+
+def normalize_fen(board: chess.Board) -> str:
+    """Return FEN with only piece placement, turn, castling rights, and legal ep square."""
+    fields = board.fen(en_passant="legal").split(" ")
+    return " ".join(fields[:4])
+
+
+def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[ParsedEdge]]:
+    """Recursively walk all variations in PGN text and merge transpositions by normalized FEN."""
+    normalized_side = side.lower()
+    if normalized_side not in ("white", "black"):
+        raise ValueError("side must be 'white' or 'black'")
+
+    stream = io.StringIO(pgn_text)
+    edges_by_key: dict[tuple[str, str], ParsedEdge] = {}
+    default_title: str | None = None
+
+    def walk(
+        node: chess.pgn.GameNode,
+        board: chess.Board,
+        eco_code: str | None,
+        opening_name: str | None,
+    ) -> None:
+        for child in node.variations:
+            move = child.move
+            if move is None:
+                continue
+
+            parent_fen = normalize_fen(board)
+            move_san = board.san(move)
+            move_uci = move.uci()
+            is_user_move = (
+                (board.turn == chess.WHITE and normalized_side == "white")
+                or (board.turn == chess.BLACK and normalized_side == "black")
+            )
+
+            board.push(move)
+            child_fen = normalize_fen(board)
+
+            comment = child.comment.strip() if child.comment else None
+            nags = sorted(int(nag) for nag in child.nags)
+            key = (child_fen, move_uci)
+
+            if key in edges_by_key:
+                existing = edges_by_key[key]
+                if comment and comment not in (existing.theory_comment or ""):
+                    existing.theory_comment = (
+                        f"{existing.theory_comment}\n{comment}".strip()
+                        if existing.theory_comment
+                        else comment
+                    )
+                if nags:
+                    existing.nags = sorted(set(existing.nags) | set(nags))
+            else:
+                edges_by_key[key] = ParsedEdge(
+                    parent_normalized_fen=parent_fen,
+                    normalized_fen=child_fen,
+                    move_uci=move_uci,
+                    move_san=move_san,
+                    eco_code=eco_code,
+                    opening_name=opening_name,
+                    theory_comment=comment,
+                    nags=nags,
+                    is_user_move=is_user_move,
+                )
+
+            walk(child, board, eco_code, opening_name)
+            board.pop()
+
+    while True:
+        game = chess.pgn.read_game(stream)
+        if game is None:
+            break
+
+        eco_code = game.headers.get("ECO")
+        opening_name = (
+            game.headers.get("Opening")
+            or game.headers.get("Variation")
+            or game.headers.get("Event")
+        )
+        if default_title is None and opening_name and opening_name != "?":
+            default_title = opening_name
+
+        board = game.board()
+        walk(game, board, eco_code if eco_code != "?" else None, opening_name if opening_name != "?" else None)
+
+    return default_title, list(edges_by_key.values())
+
+
+_scheduler = Scheduler()
+
+RATING_MAP: dict[int, Rating] = {
+    1: Rating.Again,
+    2: Rating.Hard,
+    3: Rating.Good,
+    4: Rating.Easy,
+}
+
+
+def create_initial_card_state() -> tuple[dict[str, Any], datetime]:
+    """Create a new FSRS Card and return (JSONB dict, due_at UTC datetime)."""
+    card = Card()
+    due_at = card.due if getattr(card, "due", None) is not None else datetime.now(timezone.utc)
+    return card.to_dict(), due_at
+
+
+def review_fsrs_card(
+    card_state: dict[str, Any],
+    rating_value: int,
+    reviewed_at: datetime | None = None,
+) -> tuple[dict[str, Any], datetime]:
+    """Advance an FSRS Card state for rating 1..4 (Again, Hard, Good, Easy)."""
+    if rating_value not in RATING_MAP:
+        raise ValueError("rating must be 1 (Again), 2 (Hard), 3 (Good), or 4 (Easy)")
+
+    card = Card.from_dict(card_state)
+    review_time = reviewed_at or datetime.now(timezone.utc)
+    updated_card, _review_log = _scheduler.review_card(
+        card,
+        RATING_MAP[rating_value],
+        review_datetime=review_time,
+    )
+    return updated_card.to_dict(), updated_card.due

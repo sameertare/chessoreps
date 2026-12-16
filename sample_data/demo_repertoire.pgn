@@ -1,0 +1,10 @@
+[Event "ChessOpreps Demo: Caro-Kann Defense"]
+[Site "Local Repertoire"]
+[Date "2026.12.11"]
+[White "Opening Theory"]
+[Black "Repertoire"]
+[Result "*"]
+[ECO "B12"]
+[Opening "Caro-Kann Defense"]
+
+1. e4 c6 {The Caro-Kann Defense: solid, structural, and aimed at challenging e4 with ...d5 while keeping the light-squared bishop free.} 2. d4 d5 3. e5 {Advance Variation: White claims space and fixes the center.} (3. f3 {Fantasy Variation: White reinforces e4 and prepares a sharp kingside attack.} dxe4 $1 {Immediately breaking the center before White consolidates.} 4. fxe4 e5 {Counter-striking in the center! If 5. dxe5 Qh4+ wins material.} 5. Nf3 Bg4 6. Bc4 Nd7 {Developing flexibly and defending f7 against Bxf7+ tactics.}) 3... Bf5 {Mainline Advance: Black develops the light-squared bishop outside the pawn chain before playing ...e6.} (3... c5 {Botvinnik-Carls Variation: immediate pressure on d4.} 4. dxc5 e6 5. Nf3 Bxc5 6. Bd3 Ne7 {Preparing ...Ng6 and ...Nc6 to pressure e5.}) 4. Nf3 (4. h4 {Tal Variation: White immediately threatens to trap the f5 bishop with g4.} h5 {Preventing g4 and securing the g4 square for the bishop or knight.} 5. Bd3 Bxd3 6. Qxd3 e6) 4... e6 5. Be2 c5 {Typical Caro-Kann pawn break challenging White's d4-e5 chain.} 6. Be3 cxd4 7. Nxd4 Ne7 {Heading to c6 or g6 to attack the overextended e5 pawn.} *
