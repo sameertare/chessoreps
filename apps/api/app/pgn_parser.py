@@ -59,7 +59,13 @@ def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[Parse
             board.push(move)
             child_fen = normalize_fen(board)
 
-            comment = child.comment.strip() if child.comment else None
+            raw_comments = getattr(child, "comments", None)
+            if raw_comments:
+                joined = "\n".join(c.strip() for c in raw_comments if c and c.strip())
+                comment = joined or None
+            else:
+                single_comment = getattr(child, "comment", "")
+                comment = single_comment.strip() if single_comment else None
             nags = sorted(int(nag) for nag in child.nags)
             key = (child_fen, move_uci)
 
