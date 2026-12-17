@@ -36,17 +36,17 @@ async function initStockfish(): Promise<void> {
   self.postMessage({ type: "status", status: "loading" });
 
   try {
-    const check = await fetch("/engines/stockfish.js", { method: "HEAD" });
+    const check = await fetch("/engines/stockfish-19-lite-single.js", { method: "HEAD" });
     if (!check.ok) {
       self.postMessage({
         type: "status",
         status: "missing",
-        message: "Place stockfish.js + stockfish.wasm in apps/web/public/engines/",
+        message: "Place stockfish-19-lite-single.js + .wasm in apps/web/public/engines/",
       });
       return;
     }
 
-    engineWorker = new Worker("/engines/stockfish.js");
+    engineWorker = new Worker("/engines/stockfish-19-lite-single.js");
     engineWorker.onmessage = (event: MessageEvent<string>) => {
       const line = String(event.data ?? "").trim();
       if (line === "uciok" || line === "readyok") {

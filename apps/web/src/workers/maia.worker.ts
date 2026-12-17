@@ -36,20 +36,31 @@ async function initMaia(): Promise<void> {
   self.postMessage({ type: "status", status: "loading" });
 
   try {
-    const check = await fetch("/engines/maia2_int8.onnx", { method: "HEAD" });
-    if (!check.ok) {
+    const candidates = [
+      "/engines/maia2-rapid.fp16.onnx",
+      "/engines/maia2_int8.onnx",
+    ];
+    let modelUrl: string | null = null;
+    for (const candidate of candidates) {
+      const check = await fetch(candidate, { method: "HEAD" });
+      if (check.ok) {
+        modelUrl = candidate;
+        break;
+      }
+    }
+    if (!modelUrl) {
       self.postMessage({
         type: "status",
         status: "missing",
-        message: "Place maia2_int8.onnx in apps/web/public/engines/ and install onnxruntime-web",
+        message: "Download maia2-rapid.fp16.onnx into apps/web/public/engines/",
       });
       return;
     }
 
-    const ortImport = await (Function('return import("onnxruntime-web")')() as Promise<OrtLikeModule>);
-    ortModule = ortImport;
+    const ortImport = await import("onnxruntime-web");
+    ortModule = ortImport as unknown as OrtLikeModule;
 
-    const modelBuffer = await fetchWithEngineCache("/engines/maia2_int8.onnx");
+    const modelBuffer = await fetchWithEngineCache(modelUrl);
     session = await ortModule.InferenceSession.create(modelBuffer, {
       executionProviders: ["wasm"],
     });

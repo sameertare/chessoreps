@@ -7,3 +7,6 @@ node_modules/
 .env.local
 .DS_Store
 .tools/
+apps/web/public/engines/*.wasm
+apps/web/public/engines/*.onnx
+apps/web/public/engines/stockfish-*.js
