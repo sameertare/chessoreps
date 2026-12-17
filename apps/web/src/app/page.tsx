@@ -20,7 +20,7 @@ export default function HomePage() {
   const [loadingDue, setLoadingDue] = useState(false);
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  const [title, setTitle] = useState("Caro-Kann Defense");
+  const [title, setTitle] = useState("");
   const [side, setSide] = useState<"white" | "black">("black");
   const [pgnText, setPgnText] = useState("");
   const [pgnFile, setPgnFile] = useState<File | null>(null);
@@ -96,6 +96,7 @@ export default function HomePage() {
       setStatusMessage(
         `Imported "${result.title}": ${result.nodes_imported} nodes, ${result.cards_created} drill cards.`
       );
+      setTitle("");
       setPgnText("");
       setPgnFile(null);
       await fetchRepertoires();
@@ -183,11 +184,12 @@ export default function HomePage() {
             <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Import PGN Repertoire</h2>
 
             <label style={{ display: "grid", gap: "4px", fontSize: "0.9rem" }}>
-              <span>Title</span>
+              <span>Title (optional)</span>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
+                placeholder="Auto-detect from PGN headers"
                 style={{
                   padding: "8px 10px",
                   borderRadius: "6px",
