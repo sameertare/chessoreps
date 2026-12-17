@@ -1,110 +1,184 @@
 export const MAIA_ELO_BUCKETS = [1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900] as const;
 export type MaiaEloBucket = (typeof MAIA_ELO_BUCKETS)[number];
 
-const PIECE_TO_PLANE: Record<string, number> = {
-  P: 0,
-  N: 1,
-  B: 2,
-  R: 3,
-  Q: 4,
-  K: 5,
-  p: 6,
-  n: 7,
-  b: 8,
-  r: 9,
-  q: 10,
-  k: 11,
+const PIECE_CHANNEL: Record<string, number> = {
+  p: 0,
+  n: 1,
+  b: 2,
+  r: 3,
+  q: 4,
+  k: 5,
 };
 
+export const MAIA_BOARD_TENSOR_SIZE = 18 * 8 * 8;
+
+export interface EncodedMaiaPosition {
+  /** Float32 [18, 8, 8] in side-to-move-is-White frame (rank 0 = rank '1', file 0 = 'a'). */
+  planes: Float32Array;
+  /** True when Black is to move (board mirrored vertically; legal UCIs must be mirrored for lookup). */
+  mirrored: boolean;
+}
+
+function squareIndex(name: string): number {
+  const file = name.charCodeAt(0) - 97;
+  const rank = name.charCodeAt(1) - 49;
+  if (name.length !== 2 || file < 0 || file > 7 || rank < 0 || rank > 7) {
+    throw new Error(`Invalid square: ${name}`);
+  }
+  return rank * 8 + file;
+}
+
 /**
- * Encodes a FEN position into a Maia-2 compatible [1, 18, 8, 8] float32 tensor.
- * Planes 0-5:   Side-to-move pieces (P, N, B, R, Q, K)
- * Planes 6-11:  Opponent pieces (p, n, b, r, q, k)
- * Plane 12:     Side-to-move flag (1 if White, 0 if Black)
- * Planes 13-16: Castling rights (K, Q, k, q) oriented from side-to-move
- * Plane 17:     En-passant target square (if any)
+ * Mirrors a UCI move vertically (e.g. e7e5 <-> e2e4), preserving any promotion suffix.
  */
-export function encodeFenToMaiaTensor(fen: string): Float32Array {
-  const tensor = new Float32Array(1 * 18 * 8 * 8);
-  const parts = fen.trim().split(/\s+/);
-  const placement = parts[0] ?? "";
-  const turn = parts[1] ?? "w";
-  const castling = parts[2] ?? "-";
-  const ep = parts[3] ?? "-";
-  const isBlack = turn === "b";
+export function mirrorUci(uci: string): string {
+  const mirrorSq = (sq: string) => sq[0] + String(9 - Number(sq[1]));
+  return mirrorSq(uci.slice(0, 2)) + mirrorSq(uci.slice(2, 4)) + uci.slice(4);
+}
+
+/**
+ * Drops castling rights whose king or rook are no longer on their starting squares,
+ * matching python-chess Board.clean_castling_rights.
+ */
+export function cleanCastlingFen(fen: string): string {
+  const fields = fen.trim().split(/\s+/);
+  const placement = fields[0] ?? "";
+  const castling = fields[2];
+  if (!castling || castling === "-" || !/^[KQkq]+$/.test(castling)) {
+    return fields.join(" ");
+  }
 
   const rows = placement.split("/");
-  for (let rank = 0; rank < 8; rank++) {
-    const rowStr = rows[rank] ?? "";
+  const at = (rank: number, file: number): string | null => {
+    const row = rows[7 - rank];
+    if (!row) return null;
+    let f = 0;
+    for (const ch of row) {
+      if (ch >= "1" && ch <= "8") {
+        f += Number(ch);
+      } else {
+        if (f === file) return ch;
+        f += 1;
+      }
+      if (f > file) return null;
+    }
+    return null;
+  };
+
+  const keep = [...castling].filter((flag) => {
+    const white = flag === flag.toUpperCase();
+    const rank = white ? 0 : 7;
+    const rookFile = flag.toLowerCase() === "k" ? 7 : flag.toLowerCase() === "q" ? 0 : -1;
+    return (
+      rookFile >= 0 &&
+      at(rank, 4) === (white ? "K" : "k") &&
+      at(rank, rookFile) === (white ? "R" : "r")
+    );
+  });
+
+  fields[2] = keep.length ? keep.join("") : "-";
+  return fields.join(" ");
+}
+
+/**
+ * Encodes a FEN position into a Maia-2 [18, 8, 8] float32 tensor matching
+ * maia2.utils.board_to_tensor (side-to-move mirrored to White when Black is to move).
+ */
+export function encodePositionForMaia(fen: string): EncodedMaiaPosition {
+  const fields = fen.trim().split(/\s+/);
+  const [placement, turn, castling = "-", ep = "-"] = fields;
+  if (!placement || (turn !== "w" && turn !== "b")) {
+    throw new Error(`Invalid FEN: ${fen}`);
+  }
+  const mirrored = turn === "b";
+
+  const board: (string | null)[] = new Array(64).fill(null);
+  const rows = placement.split("/");
+  if (rows.length !== 8) {
+    throw new Error(`Invalid FEN placement: ${fen}`);
+  }
+
+  rows.forEach((row, i) => {
+    const rank = 7 - i;
     let file = 0;
-    for (const ch of rowStr) {
+    for (const ch of row) {
       if (ch >= "1" && ch <= "8") {
         file += Number(ch);
-        continue;
+      } else {
+        if (!(ch.toLowerCase() in PIECE_CHANNEL) || file > 7) {
+          throw new Error(`Invalid FEN placement: ${fen}`);
+        }
+        board[rank * 8 + file] = ch;
+        file += 1;
       }
-      const rawPlane = PIECE_TO_PLANE[ch];
-      if (rawPlane !== undefined && file < 8) {
-        const plane = isBlack ? (rawPlane < 6 ? rawPlane + 6 : rawPlane - 6) : rawPlane;
-        const r = isBlack ? 7 - rank : rank;
-        tensor[plane * 64 + r * 8 + file] = 1.0;
-      }
-      file += 1;
     }
-  }
-
-  // Plane 12: turn indicator (1 for White, 0 for Black)
-  const turnVal = isBlack ? 0.0 : 1.0;
-  for (let i = 0; i < 64; i++) {
-    tensor[12 * 64 + i] = turnVal;
-  }
-
-  // Planes 13-16: castling rights oriented to side-to-move
-  const rights = isBlack
-    ? [
-        castling.includes("k"),
-        castling.includes("q"),
-        castling.includes("K"),
-        castling.includes("Q"),
-      ]
-    : [
-        castling.includes("K"),
-        castling.includes("Q"),
-        castling.includes("k"),
-        castling.includes("q"),
-      ];
-
-  rights.forEach((enabled, idx) => {
-    if (!enabled) return;
-    const offset = (13 + idx) * 64;
-    for (let i = 0; i < 64; i++) {
-      tensor[offset + i] = 1.0;
+    if (file !== 8) {
+      throw new Error(`Invalid FEN placement: ${fen}`);
     }
   });
 
-  // Plane 17: en-passant target square
-  if (ep !== "-" && ep.length === 2) {
-    const file = ep.charCodeAt(0) - 97;
-    const rankNum = Number(ep[1]);
-    if (file >= 0 && file < 8 && rankNum >= 1 && rankNum <= 8) {
-      const rank = 8 - rankNum;
-      const r = isBlack ? 7 - rank : rank;
-      tensor[17 * 64 + r * 8 + file] = 1.0;
-    }
+  const hasRight = (flag: string): boolean => {
+    if (!castling.includes(flag)) return false;
+    const white = flag === flag.toUpperCase();
+    const king = white ? "K" : "k";
+    const rook = white ? "R" : "r";
+    const back = white ? 0 : 56;
+    const rookSq = back + (flag.toLowerCase() === "k" ? 7 : 0);
+    return board[back + 4] === king && board[rookSq] === rook;
+  };
+
+  const rights = mirrored
+    ? [hasRight("k"), hasRight("q"), hasRight("K"), hasRight("Q")]
+    : [hasRight("K"), hasRight("Q"), hasRight("k"), hasRight("q")];
+
+  const planes = new Float32Array(MAIA_BOARD_TENSOR_SIZE);
+  for (let sq = 0; sq < 64; sq++) {
+    const piece = board[sq];
+    if (!piece) continue;
+    const isWhite = piece === piece.toUpperCase();
+    const own = mirrored ? !isWhite : isWhite;
+    const target = mirrored ? sq ^ 56 : sq;
+    const channel = PIECE_CHANNEL[piece.toLowerCase()]! + (own ? 0 : 6);
+    planes[channel * 64 + target] = 1.0;
   }
 
-  return tensor;
+  // Plane 12: side-to-move (always 1.0 because Black positions are mirrored to White)
+  planes.fill(1.0, 12 * 64, 13 * 64);
+
+  rights.forEach((enabled, idx) => {
+    if (enabled) {
+      planes.fill(1.0, (13 + idx) * 64, (14 + idx) * 64);
+    }
+  });
+
+  if (ep !== "-") {
+    const sq = squareIndex(ep);
+    planes[17 * 64 + (mirrored ? sq ^ 56 : sq)] = 1.0;
+  }
+
+  return { planes, mirrored };
 }
 
 /**
- * Maps an Elo rating to the discrete bucket index expected by Maia-2.
+ * Convenience helper returning just the [18, 8, 8] float32 buffer.
+ */
+export function encodeFenToMaiaTensor(fen: string): Float32Array {
+  return encodePositionForMaia(fen).planes;
+}
+
+/**
+ * Maps an Elo rating to Maia-2's 11 discrete skill buckets:
+ * <1100 -> 0, [1100,1200) -> 1, ..., [1900,2000) -> 9, >=2000 -> 10.
  */
 export function eloToBucketIndex(elo: number): number {
-  const clamped = Math.max(1100, Math.min(1900, elo));
-  return Math.round((clamped - 1100) / 100);
+  if (!Number.isFinite(elo)) return 5;
+  if (elo < 1100) return 0;
+  if (elo >= 2000) return 10;
+  return Math.floor((elo - 1100) / 100) + 1;
 }
 
 /**
- * Computes softmax probabilities over a subset of candidate legal moves.
+ * Computes softmax probabilities over candidate legal moves.
  */
 export function softmaxLegalLogits(
   items: Array<{ uci: string; san: string; logit: number }>

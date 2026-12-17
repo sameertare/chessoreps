@@ -6,6 +6,7 @@ import { Chessground } from "@lichess-org/chessground";
 import type { Api } from "@lichess-org/chessground/api";
 import type { Key } from "@lichess-org/chessground/types";
 import type { DrawShape } from "@lichess-org/chessground/draw";
+import { formatStockfishScore, type StockfishEval } from "@/lib/engines";
 
 export interface DrillCard {
   node_id: string;
@@ -27,6 +28,7 @@ interface OpeningDrillBoardProps {
   onReview: (nodeId: string, rating: 1 | 2 | 3 | 4) => Promise<void>;
   onSkip?: () => void;
   submitting?: boolean;
+  evalForWhite?: StockfishEval | null;
 }
 
 function toFullFen(normalizedFen: string): string {
@@ -51,11 +53,21 @@ function uciToKeys(uci: string): [Key, Key] {
   return [uci.slice(0, 2) as Key, uci.slice(2, 4) as Key];
 }
 
+function evalToWhitePercent(ev: StockfishEval | null | undefined): number {
+  if (!ev) return 50;
+  if (ev.scoreType === "mate") {
+    return ev.scoreValue > 0 ? 100 : 0;
+  }
+  const winChance = 2 / (1 + Math.exp(-0.00368208 * ev.scoreValue)) - 1;
+  return Math.max(4, Math.min(96, 50 + 50 * winChance));
+}
+
 export default function OpeningDrillBoard({
   card,
   onReview,
   onSkip,
   submitting = false,
+  evalForWhite = null,
 }: OpeningDrillBoardProps) {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
@@ -146,13 +158,13 @@ export default function OpeningDrillBoard({
     };
   }, [card.node_id, card.move_uci, card.side, initialFen]);
 
-  const handleShowHint = () => {
+  const handleShowHint = useCallback(() => {
     if (!cgRef.current) return;
     const [expectedOrig, expectedDest] = uciToKeys(card.move_uci);
     cgRef.current.setAutoShapes([
       { orig: expectedOrig, dest: expectedDest, brush: "green" },
     ]);
-  };
+  }, [card.move_uci]);
 
   const handleRevealMove = () => {
     if (!cgRef.current) return;
@@ -202,56 +214,75 @@ export default function OpeningDrillBoard({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (status === "prompt" || submitting) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (submitting) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      if (status === "prompt") {
+        if (e.key === "h" || e.key === "H") {
+          e.preventDefault();
+          handleShowHint();
+        } else if ((e.key === "s" || e.key === "S") && onSkip) {
+          e.preventDefault();
+          onSkip();
+        }
+        return;
+      }
+
       if (e.key === "Enter" || e.key === "ArrowRight") {
         e.preventDefault();
         handleQuickNext();
+      } else if (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4") {
+        e.preventDefault();
+        void onReview(card.node_id, Number(e.key) as 1 | 2 | 3 | 4);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleQuickNext, status, submitting]);
+  }, [card.node_id, handleQuickNext, handleShowHint, onReview, onSkip, status, submitting]);
+
+  const whitePct = evalToWhitePercent(evalForWhite);
 
   return (
-    <div style={{ display: "grid", gap: "16px", maxWidth: "520px" }}>
+    <div style={{ display: "grid", gap: "14px" }}>
       <div
         style={{
           display: "flex",
+          flexWrap: "wrap",
           justifyContent: "space-between",
           alignItems: "center",
-          fontSize: "0.9rem",
-          color: "var(--muted)",
+          gap: "8px",
         }}
       >
-        <span>
-          {card.eco_code ? `${card.eco_code} · ` : ""}
-          {card.opening_name ?? "Opening Repertoire"}
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          {card.eco_code && <span className="badge eco mono">{card.eco_code}</span>}
+          <span style={{ fontWeight: 600, fontSize: "0.95rem", color: "var(--text)" }}>
+            {card.opening_name ?? "Opening Repertoire"}
+          </span>
+        </div>
+        <span className="badge">
+          <span>{card.side === "white" ? "♔" : "♚"}</span>
+          <span>Playing as {card.side === "white" ? "White" : "Black"}</span>
         </span>
-        <span>Playing as {card.side}</span>
       </div>
 
-      <div
-        ref={boardRef}
-        style={{
-          width: "100%",
-          aspectRatio: "1 / 1",
-          borderRadius: "8px",
-          overflow: "hidden",
-          border: "1px solid var(--border)",
-        }}
-      />
+      <div className="board-stage">
+        <div
+          className={`eval-bar-track ${card.side === "black" ? "flipped" : ""}`}
+          title={`Stockfish eval (White perspective): ${formatStockfishScore(evalForWhite)}`}
+        >
+          <div className="eval-bar-white" style={{ height: `${whitePct}%` }} />
+          <div className="eval-bar-midline" />
+        </div>
+        <div ref={boardRef} className="board-frame" />
+      </div>
 
-      <div
-        style={{
-          padding: "12px 14px",
-          borderRadius: "8px",
-          background: "var(--panel)",
-          border: "1px solid var(--border)",
-          display: "grid",
-          gap: "10px",
-        }}
-      >
+      <div className={`feedback-card ${status !== "prompt" ? status : ""}`}>
         {status === "prompt" && (
           <div
             style={{
@@ -259,48 +290,34 @@ export default function OpeningDrillBoard({
               flexWrap: "wrap",
               justifyContent: "space-between",
               alignItems: "center",
-              gap: "8px",
+              gap: "10px",
             }}
           >
-            <span>Find the repertoire move on the board.</span>
-            <div style={{ display: "flex", gap: "6px" }}>
+            <span style={{ fontSize: "0.9rem", color: "var(--text-soft)" }}>
+              Find the repertoire move on the board.
+            </span>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
               <button
                 type="button"
+                className="btn-ghost accent"
                 onClick={handleShowHint}
-                style={{
-                  padding: "6px 10px",
-                  borderRadius: "6px",
-                  border: "1px solid var(--border)",
-                  background: "transparent",
-                  color: "var(--accent)",
-                }}
+                title="Highlight move (H)"
               >
                 Hint
               </button>
               <button
                 type="button"
+                className="btn-ghost good"
                 onClick={handleRevealMove}
-                style={{
-                  padding: "6px 10px",
-                  borderRadius: "6px",
-                  border: "1px solid var(--good)",
-                  background: "transparent",
-                  color: "var(--good)",
-                }}
               >
                 Play Move
               </button>
               {onSkip && (
                 <button
                   type="button"
+                  className="btn-ghost"
                   onClick={onSkip}
-                  style={{
-                    padding: "6px 10px",
-                    borderRadius: "6px",
-                    border: "1px solid var(--border)",
-                    background: "transparent",
-                    color: "var(--text)",
-                  }}
+                  title="Skip card (S)"
                 >
                   Skip →
                 </button>
@@ -311,28 +328,40 @@ export default function OpeningDrillBoard({
 
         {(status === "correct" || status === "revealed") && (
           <div style={{ display: "grid", gap: "8px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong style={{ color: "var(--good)" }}>
-                {status === "correct" ? `Correct! ${card.move_san}` : `Repertoire move: ${card.move_san}`}
-              </strong>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "10px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <strong
+                  style={{
+                    color: status === "correct" ? "var(--good)" : "var(--accent)",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  {status === "correct" ? "Correct!" : "Repertoire move:"}
+                </strong>
+                <span className="badge mono" style={{ color: "var(--text)" }}>
+                  {card.move_san}
+                </span>
+              </div>
               <button
                 type="button"
+                className="btn-primary"
                 disabled={submitting}
                 onClick={handleQuickNext}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: "6px",
-                  border: "none",
-                  background: "var(--accent)",
-                  color: "#0f172a",
-                  fontWeight: 700,
-                }}
+                style={{ padding: "6px 12px", fontSize: "0.84rem" }}
               >
-                Next Move →
+                Next Move → <span className="keycap" style={{ color: "#171208", borderColor: "rgba(0,0,0,0.2)" }}>↵</span>
               </button>
             </div>
             {card.theory_comment && (
-              <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.45 }}>
+              <p style={{ margin: 0, color: "var(--text-soft)", fontSize: "0.86rem", lineHeight: 1.5 }}>
                 {card.theory_comment}
               </p>
             )}
@@ -344,48 +373,36 @@ export default function OpeningDrillBoard({
             <div
               style={{
                 display: "flex",
+                flexWrap: "wrap",
                 justifyContent: "space-between",
                 alignItems: "center",
-                gap: "8px",
+                gap: "10px",
               }}
             >
-              <span>
+              <span style={{ fontSize: "0.9rem" }}>
                 <strong style={{ color: "var(--bad)" }}>Played {playedSan}.</strong>{" "}
-                Expected <strong style={{ color: "var(--good)" }}>{card.move_san}</strong>
+                <span style={{ color: "var(--muted)" }}>Expected</span>{" "}
+                <strong className="mono" style={{ color: "var(--good)" }}>
+                  {card.move_san}
+                </strong>
               </span>
               <div style={{ display: "flex", gap: "6px" }}>
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  style={{
-                    padding: "5px 10px",
-                    borderRadius: "6px",
-                    border: "1px solid var(--border)",
-                    background: "transparent",
-                    color: "var(--text)",
-                  }}
-                >
+                <button type="button" className="btn-ghost" onClick={handleRetry}>
                   Retry
                 </button>
                 <button
                   type="button"
+                  className="btn-primary"
                   disabled={submitting}
                   onClick={handleQuickNext}
-                  style={{
-                    padding: "5px 12px",
-                    borderRadius: "6px",
-                    border: "none",
-                    background: "var(--accent)",
-                    color: "#0f172a",
-                    fontWeight: 700,
-                  }}
+                  style={{ padding: "6px 12px", fontSize: "0.84rem" }}
                 >
                   Next Move →
                 </button>
               </div>
             </div>
             {card.theory_comment && (
-              <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.45 }}>
+              <p style={{ margin: 0, color: "var(--text-soft)", fontSize: "0.86rem", lineHeight: 1.5 }}>
                 {card.theory_comment}
               </p>
             )}
@@ -393,31 +410,31 @@ export default function OpeningDrillBoard({
         )}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "8px" }}>
+      <div className="fsrs-grid">
         {[
-          { rating: 1 as const, label: "Again", color: "var(--bad)" },
-          { rating: 2 as const, label: "Hard", color: "var(--hard)" },
-          { rating: 3 as const, label: "Good", color: "var(--good)" },
-          { rating: 4 as const, label: "Easy", color: "var(--accent)" },
-        ].map((btn) => (
-          <button
-            key={btn.rating}
-            type="button"
-            disabled={submitting || status === "prompt"}
-            onClick={() => onReview(card.node_id, btn.rating)}
-            style={{
-              padding: "10px 8px",
-              borderRadius: "8px",
-              border: `1px solid ${btn.color}`,
-              background: status === "prompt" ? "transparent" : "var(--panel)",
-              color: status === "prompt" ? "var(--muted)" : "var(--text)",
-              fontWeight: 600,
-              opacity: submitting || status === "prompt" ? 0.55 : 1,
-            }}
-          >
-            {btn.label}
-          </button>
-        ))}
+          { rating: 1 as const, label: "Again", color: "var(--bad)", soft: "var(--bad-soft)" },
+          { rating: 2 as const, label: "Hard", color: "var(--hard)", soft: "var(--hard-soft)" },
+          { rating: 3 as const, label: "Good", color: "var(--good)", soft: "var(--good-soft)" },
+          { rating: 4 as const, label: "Easy", color: "var(--info)", soft: "var(--info-soft)" },
+        ].map((btn) => {
+          const disabled = submitting || status === "prompt";
+          return (
+            <button
+              key={btn.rating}
+              type="button"
+              className="fsrs-btn"
+              disabled={disabled}
+              onClick={() => onReview(card.node_id, btn.rating)}
+              style={{
+                borderColor: disabled ? "var(--border)" : btn.color,
+                background: disabled ? "var(--bg-elevated)" : btn.soft,
+              }}
+            >
+              <span>{btn.label}</span>
+              <span className="keycap">{btn.rating}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );

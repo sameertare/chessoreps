@@ -2,11 +2,13 @@
 
 import {
   eloToBucketIndex,
-  encodeFenToMaiaTensor,
+  encodePositionForMaia,
+  mirrorUci,
   softmaxLegalLogits,
   type MaiaEloBucket,
 } from "@/lib/chessTensor";
 import { fetchWithEngineCache } from "@/lib/engineCache";
+import { MAIA_MOVE_INDEX, MAIA_NUM_MOVES } from "@/lib/maiaVocab";
 
 interface MaiaWorkerMessage {
   type: "init" | "analyze";
@@ -22,9 +24,18 @@ interface OrtLikeSession {
 }
 
 interface OrtLikeModule {
+  env?: {
+    wasm?: {
+      wasmPaths?: string;
+      numThreads?: number;
+    };
+  };
   Tensor: new (type: string, data: Float32Array | BigInt64Array, dims: number[]) => unknown;
   InferenceSession: {
-    create(buffer: ArrayBuffer, options?: Record<string, unknown>): Promise<OrtLikeSession>;
+    create(
+      buffer: ArrayBuffer | Uint8Array,
+      options?: Record<string, unknown>
+    ): Promise<OrtLikeSession>;
   };
 }
 
@@ -33,7 +44,11 @@ let ortModule: OrtLikeModule | null = null;
 let modelReady = false;
 
 async function initMaia(): Promise<void> {
-  self.postMessage({ type: "status", status: "loading" });
+  self.postMessage({
+    type: "status",
+    status: "loading",
+    message: "Loading Maia-2 ONNX model...",
+  });
 
   try {
     const candidates = [
@@ -57,11 +72,15 @@ async function initMaia(): Promise<void> {
       return;
     }
 
-    const ortImport = await import("onnxruntime-web");
+    const ortImport = await import("onnxruntime-web/wasm");
     ortModule = ortImport as unknown as OrtLikeModule;
+    if (ortModule.env?.wasm) {
+      ortModule.env.wasm.wasmPaths = "/engines/ort/";
+      ortModule.env.wasm.numThreads = 1;
+    }
 
     const modelBuffer = await fetchWithEngineCache(modelUrl);
-    session = await ortModule.InferenceSession.create(modelBuffer, {
+    session = await ortModule.InferenceSession.create(new Uint8Array(modelBuffer), {
       executionProviders: ["wasm"],
     });
     modelReady = true;
@@ -83,10 +102,10 @@ async function analyzePosition(
   if (!modelReady || !session || !ortModule) return;
 
   try {
-    const boardData = encodeFenToMaiaTensor(fen);
+    const { planes, mirrored } = encodePositionForMaia(fen);
     const eloIndex = BigInt(eloToBucketIndex(elo));
     const feeds: Record<string, unknown> = {
-      boards: new ortModule.Tensor("float32", boardData, [1, 18, 8, 8]),
+      boards: new ortModule.Tensor("float32", planes, [1, 18, 8, 8]),
     };
     if (session.inputNames.includes("elo_self")) {
       feeds.elo_self = new ortModule.Tensor("int64", new BigInt64Array([eloIndex]), [1]);
@@ -96,22 +115,36 @@ async function analyzePosition(
     }
 
     const outputs = await session.run(feeds);
-    const firstKey = session.outputNames[0];
-    const policy = outputs[firstKey]?.data;
-    if (!policy) return;
+    const moveKey = outputs.logits_move ? "logits_move" : session.outputNames[0];
+    const policy = outputs[moveKey]?.data;
+    if (!policy || policy.length < MAIA_NUM_MOVES) return;
 
-    // Map policy logits over legal moves (index alignment depends on exported model vocab)
-    const scored = legalMoves.map((move, idx) => ({
-      uci: move.uci,
-      san: move.san,
-      logit: policy[idx] ?? 0,
-    }));
+    const scored: Array<{ uci: string; san: string; logit: number }> = [];
+    for (const move of legalMoves) {
+      const lookupUci = mirrored ? mirrorUci(move.uci) : move.uci;
+      const idx = MAIA_MOVE_INDEX.get(lookupUci);
+      if (idx !== undefined) {
+        scored.push({
+          uci: move.uci,
+          san: move.san,
+          logit: policy[idx] ?? -1e9,
+        });
+      }
+    }
 
     const predictions = softmaxLegalLogits(scored).slice(0, 5);
+
+    const valueOut = outputs.logits_value?.data;
+    let sideToMoveWinProb: number | undefined;
+    if (valueOut && valueOut.length > 0) {
+      sideToMoveWinProb = Math.min(1, Math.max(0, valueOut[0] / 2 + 0.5));
+    }
+
     self.postMessage({
       type: "predictions",
       elo,
       predictions,
+      sideToMoveWinProb,
     });
   } catch (err) {
     self.postMessage({

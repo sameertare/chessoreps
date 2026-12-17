@@ -35,10 +35,25 @@ export interface MaiaAnalyzeRequest {
   legalMoves: Array<{ uci: string; san: string }>;
 }
 
+/**
+ * Normalizes a side-to-move Stockfish score into White's perspective (+ = White better).
+ */
+export function normalizeScoreForWhite(
+  ev: StockfishEval | null,
+  turn: "w" | "b"
+): StockfishEval | null {
+  if (!ev) return null;
+  if (turn === "w") return ev;
+  return {
+    ...ev,
+    scoreValue: -ev.scoreValue,
+  };
+}
+
 export function formatStockfishScore(ev: StockfishEval | null): string {
   if (!ev) return "—";
   if (ev.scoreType === "mate") {
-    return ev.scoreValue > 0 ? `#${ev.scoreValue}` : `-#${Math.abs(ev.scoreValue)}`;
+    return ev.scoreValue > 0 ? `+M${ev.scoreValue}` : `-M${Math.abs(ev.scoreValue)}`;
   }
   const pawns = ev.scoreValue / 100;
   return `${pawns >= 0 ? "+" : ""}${pawns.toFixed(2)}`;

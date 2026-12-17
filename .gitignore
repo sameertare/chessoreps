@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 node_modules/
 .next/
+next-env.d.ts
+*.tsbuildinfo
 .env
 .env.local
 .DS_Store
@@ -10,3 +12,4 @@ node_modules/
 apps/web/public/engines/*.wasm
 apps/web/public/engines/*.onnx
 apps/web/public/engines/stockfish-*.js
+apps/web/public/engines/ort/
