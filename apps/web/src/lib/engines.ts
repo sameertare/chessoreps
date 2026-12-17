@@ -1,4 +1,4 @@
-import type { MaiaEloBucket } from "@/lib/chessTensor";
+import type { MaiaEloBucket } from "./chessTensor";
 
 export interface StockfishEval {
   depth: number;

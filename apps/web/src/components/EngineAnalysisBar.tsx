@@ -21,6 +21,10 @@ interface EngineAnalysisBarProps {
   expectedMoveUci: string;
   expectedMoveSan: string;
   onEvalChange?: (whiteEval: StockfishEval | null) => void;
+  onAnalysisUpdate?: (payload: {
+    elo: MaiaEloBucket;
+    topHumanPrediction: MaiaMovePrediction | null;
+  }) => void;
 }
 
 function toFullFen(normalizedFen: string): string {
@@ -34,6 +38,7 @@ export default function EngineAnalysisBar({
   expectedMoveUci,
   expectedMoveSan,
   onEvalChange,
+  onAnalysisUpdate,
 }: EngineAnalysisBarProps) {
   const sfWorkerRef = useRef<Worker | null>(null);
   const maiaWorkerRef = useRef<Worker | null>(null);
@@ -61,6 +66,13 @@ export default function EngineAnalysisBar({
   useEffect(() => {
     onEvalChange?.(whiteEval);
   }, [whiteEval, onEvalChange]);
+
+  useEffect(() => {
+    onAnalysisUpdate?.({
+      elo,
+      topHumanPrediction: predictions[0] ?? null,
+    });
+  }, [elo, predictions, onAnalysisUpdate]);
 
   const legalMoves = useMemo(() => {
     try {

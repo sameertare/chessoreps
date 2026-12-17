@@ -3,7 +3,12 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import OpeningDrillBoard, { DrillCard } from "@/components/OpeningDrillBoard";
 import EngineAnalysisBar from "@/components/EngineAnalysisBar";
-import type { StockfishEval } from "@/lib/engines";
+import CoachingPanel from "@/components/CoachingPanel";
+import RepertoireTreePanel, {
+  type RepertoireTreeNode,
+} from "@/components/RepertoireTreePanel";
+import type { MaiaEloBucket } from "@/lib/chessTensor";
+import type { MaiaMovePrediction, StockfishEval } from "@/lib/engines";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -22,6 +27,13 @@ export default function HomePage() {
   const [loadingDue, setLoadingDue] = useState(false);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [whiteEval, setWhiteEval] = useState<StockfishEval | null>(null);
+  const [maiaElo, setMaiaElo] = useState<MaiaEloBucket>(1500);
+  const [topHumanPrediction, setTopHumanPrediction] = useState<MaiaMovePrediction | null>(null);
+  const [drillMode, setDrillMode] = useState<"line" | "due">("line");
+  const [viewTab, setViewTab] = useState<"drill" | "tree">("drill");
+  const [treeNodes, setTreeNodes] = useState<RepertoireTreeNode[]>([]);
+  const [loadingTree, setLoadingTree] = useState(false);
+  const [lineReplyNote, setLineReplyNote] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [side, setSide] = useState<"white" | "black">("black");
@@ -48,17 +60,37 @@ export default function HomePage() {
     }
   }, [selectedRepId]);
 
-  const fetchDueCards = useCallback(async (repertoireId: string) => {
-    setLoadingDue(true);
+  const fetchDueCards = useCallback(
+    async (repertoireId: string, mode: "line" | "due" = drillMode) => {
+      setLoadingDue(true);
+      setLineReplyNote(null);
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/repertoires/${repertoireId}/due?mode=${mode}`
+        );
+        if (!res.ok) throw new Error("Failed to fetch due cards");
+        const data = await res.json();
+        setDueCards(data.cards ?? []);
+      } catch (err) {
+        setStatusMessage(err instanceof Error ? err.message : "Error loading drills");
+      } finally {
+        setLoadingDue(false);
+      }
+    },
+    [drillMode]
+  );
+
+  const fetchTree = useCallback(async (repertoireId: string) => {
+    setLoadingTree(true);
     try {
-      const res = await fetch(`${API_BASE}/api/repertoires/${repertoireId}/due`);
-      if (!res.ok) throw new Error("Failed to fetch due cards");
+      const res = await fetch(`${API_BASE}/api/repertoires/${repertoireId}/tree`);
+      if (!res.ok) throw new Error("Failed to load repertoire tree");
       const data = await res.json();
-      setDueCards(data.cards ?? []);
+      setTreeNodes(data.nodes ?? []);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Error loading drills");
+      setStatusMessage(err instanceof Error ? err.message : "Error loading tree");
     } finally {
-      setLoadingDue(false);
+      setLoadingTree(false);
     }
   }, []);
 
@@ -68,9 +100,15 @@ export default function HomePage() {
 
   useEffect(() => {
     if (selectedRepId) {
-      fetchDueCards(selectedRepId);
+      fetchDueCards(selectedRepId, drillMode);
     }
-  }, [selectedRepId, fetchDueCards]);
+  }, [selectedRepId, drillMode, fetchDueCards]);
+
+  useEffect(() => {
+    if (selectedRepId && viewTab === "tree") {
+      fetchTree(selectedRepId);
+    }
+  }, [selectedRepId, viewTab, fetchTree]);
 
   const handleImport = async (e: FormEvent) => {
     e.preventDefault();
@@ -143,7 +181,29 @@ export default function HomePage() {
       });
       if (!res.ok) throw new Error("Failed to save review");
 
-      setDueCards((prev) => prev.slice(1));
+      const reviewedCard = dueCards[0];
+      setDueCards((prev) => {
+        const remaining = prev.slice(1);
+        if (drillMode === "line" && reviewedCard?.opponent_replies?.length) {
+          for (const reply of reviewedCard.opponent_replies) {
+            const nextIdx = remaining.findIndex((c) =>
+              reply.due_child_node_ids.includes(c.node_id)
+            );
+            if (nextIdx !== -1) {
+              const nextCard = remaining[nextIdx];
+              const reordered = [
+                nextCard,
+                ...remaining.slice(0, nextIdx),
+                ...remaining.slice(nextIdx + 1),
+              ];
+              setLineReplyNote(`Opponent replied ${reply.move_san} — continuing line`);
+              return reordered;
+            }
+          }
+        }
+        setLineReplyNote(null);
+        return remaining;
+      });
       await fetchRepertoires();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Review failed");
@@ -152,10 +212,33 @@ export default function HomePage() {
     }
   };
 
+  const handleSelectDueNodeFromTree = (nodeId: string) => {
+    setDueCards((prev) => {
+      const idx = prev.findIndex((c) => c.node_id === nodeId);
+      if (idx <= 0) return prev;
+      return [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+    });
+    setLineReplyNote(null);
+    setViewTab("drill");
+  };
+
+  const handleAnalysisUpdate = useCallback(
+    (payload: { elo: MaiaEloBucket; topHumanPrediction: MaiaMovePrediction | null }) => {
+      setMaiaElo(payload.elo);
+      setTopHumanPrediction(payload.topHumanPrediction);
+    },
+    []
+  );
+
   const currentCard = dueCards[0] ?? null;
+  const selectedRep = useMemo(
+    () => repertoires.find((r) => r.id === selectedRepId) ?? null,
+    [repertoires, selectedRepId]
+  );
 
   useEffect(() => {
     setWhiteEval(null);
+    setTopHumanPrediction(null);
   }, [currentCard?.node_id]);
 
   const totalDue = useMemo(
@@ -394,8 +477,71 @@ export default function HomePage() {
           </section>
         </aside>
 
-        <section>
-          {loadingDue ? (
+        <section style={{ display: "grid", gap: "14px", alignContent: "start" }}>
+          {selectedRep && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+              }}
+            >
+              <div className="segmented-control" style={{ width: "auto" }}>
+                <button
+                  type="button"
+                  className={`segmented-btn ${viewTab === "drill" ? "active" : ""}`}
+                  onClick={() => setViewTab("drill")}
+                  style={{ padding: "6px 14px" }}
+                >
+                  Drill Studio
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${viewTab === "tree" ? "active" : ""}`}
+                  onClick={() => setViewTab("tree")}
+                  style={{ padding: "6px 14px" }}
+                >
+                  Repertoire Lines
+                </button>
+              </div>
+
+              {viewTab === "drill" && (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Order:</span>
+                  <div className="segmented-control" style={{ width: "auto" }}>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${drillMode === "line" ? "active" : ""}`}
+                      onClick={() => setDrillMode("line")}
+                      style={{ padding: "5px 11px", fontSize: "0.78rem" }}
+                    >
+                      Line Flow
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${drillMode === "due" ? "active" : ""}`}
+                      onClick={() => setDrillMode("due")}
+                      style={{ padding: "5px 11px", fontSize: "0.78rem" }}
+                    >
+                      Due First
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {viewTab === "tree" && selectedRep ? (
+            <RepertoireTreePanel
+              title={selectedRep.title}
+              side={selectedRep.side}
+              nodes={treeNodes}
+              loading={loadingTree}
+              onSelectDueNode={handleSelectDueNodeFromTree}
+            />
+          ) : loadingDue ? (
             <div className="surface-card" style={{ color: "var(--muted)", padding: "28px" }}>
               Loading due drills...
             </div>
@@ -407,11 +553,19 @@ export default function HomePage() {
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: "10px",
+                  flexWrap: "wrap",
                 }}
               >
-                <span style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
-                  Active Drill Queue
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
+                    Active Drill Queue
+                  </span>
+                  {lineReplyNote && (
+                    <span className="badge eco" style={{ fontSize: "0.72rem" }}>
+                      {lineReplyNote}
+                    </span>
+                  )}
+                </div>
                 <span className="badge due mono">
                   {dueCards.length} {dueCards.length === 1 ? "card" : "cards"} due
                 </span>
@@ -420,11 +574,12 @@ export default function HomePage() {
               <OpeningDrillBoard
                 card={currentCard}
                 onReview={handleReview}
-                onSkip={() =>
+                onSkip={() => {
+                  setLineReplyNote(null);
                   setDueCards((prev) =>
                     prev.length > 1 ? [...prev.slice(1), prev[0]] : prev
-                  )
-                }
+                  );
+                }}
                 submitting={submittingReview}
                 evalForWhite={whiteEval}
               />
@@ -434,6 +589,16 @@ export default function HomePage() {
                 expectedMoveUci={currentCard.move_uci}
                 expectedMoveSan={currentCard.move_san}
                 onEvalChange={setWhiteEval}
+                onAnalysisUpdate={handleAnalysisUpdate}
+              />
+
+              <CoachingPanel
+                nodeId={currentCard.node_id}
+                expectedMoveSan={currentCard.move_san}
+                expectedMoveUci={currentCard.move_uci}
+                maiaElo={maiaElo}
+                topHumanPrediction={topHumanPrediction}
+                whiteEval={whiteEval}
               />
             </div>
           ) : (

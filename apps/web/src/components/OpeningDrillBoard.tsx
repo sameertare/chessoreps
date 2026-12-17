@@ -8,6 +8,25 @@ import type { Key } from "@lichess-org/chessground/types";
 import type { DrawShape } from "@lichess-org/chessground/draw";
 import { formatStockfishScore, type StockfishEval } from "@/lib/engines";
 
+export interface LineMove {
+  node_id: string;
+  parent_normalized_fen: string | null;
+  normalized_fen: string;
+  move_uci: string;
+  move_san: string;
+  is_user_move: boolean;
+  theory_comment?: string | null;
+}
+
+export interface OpponentReply {
+  node_id: string;
+  move_uci: string;
+  move_san: string;
+  normalized_fen: string;
+  theory_comment?: string | null;
+  due_child_node_ids: string[];
+}
+
 export interface DrillCard {
   node_id: string;
   repertoire_id: string;
@@ -21,6 +40,8 @@ export interface DrillCard {
   theory_comment: string | null;
   nags: number[];
   due_at: string;
+  line_moves?: LineMove[];
+  opponent_replies?: OpponentReply[];
 }
 
 interface OpeningDrillBoardProps {
@@ -74,17 +95,22 @@ export default function OpeningDrillBoard({
 
   const [status, setStatus] = useState<"prompt" | "correct" | "incorrect" | "revealed">("prompt");
   const [playedSan, setPlayedSan] = useState<string | null>(null);
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
 
   const initialFen = useMemo(
     () => toFullFen(card.parent_normalized_fen),
     [card.parent_normalized_fen]
   );
 
+  const lineMoves = useMemo(() => card.line_moves ?? [], [card.line_moves]);
+  const lastLineMove = lineMoves.length > 0 ? lineMoves[lineMoves.length - 1] : null;
+
   useEffect(() => {
     if (!boardRef.current) return;
 
     setStatus("prompt");
     setPlayedSan(null);
+    setPreviewIdx(null);
 
     const chess = new Chess(initialFen);
     const turnColor = chess.turn() === "w" ? "white" : "black";
@@ -93,6 +119,7 @@ export default function OpeningDrillBoard({
       fen: initialFen,
       orientation: card.side,
       turnColor,
+      lastMove: lastLineMove ? uciToKeys(lastLineMove.move_uci) : undefined,
       movable: {
         free: false,
         color: turnColor,
@@ -156,7 +183,39 @@ export default function OpeningDrillBoard({
       cg.destroy();
       cgRef.current = null;
     };
-  }, [card.node_id, card.move_uci, card.side, initialFen]);
+  }, [card.node_id, card.move_uci, card.side, initialFen, lastLineMove]);
+
+  const handlePreviewStep = (index: number | null) => {
+    if (!cgRef.current) return;
+    if (index === null) {
+      const chess = new Chess(initialFen);
+      const turnColor = chess.turn() === "w" ? "white" : "black";
+      setPreviewIdx(null);
+      setStatus("prompt");
+      setPlayedSan(null);
+      cgRef.current.set({
+        fen: initialFen,
+        turnColor,
+        lastMove: lastLineMove ? uciToKeys(lastLineMove.move_uci) : undefined,
+        movable: {
+          color: turnColor,
+          dests: computeDests(chess),
+        },
+      });
+      cgRef.current.setAutoShapes([]);
+      return;
+    }
+
+    const move = lineMoves[index];
+    if (!move) return;
+    setPreviewIdx(index);
+    cgRef.current.set({
+      fen: toFullFen(move.normalized_fen),
+      lastMove: uciToKeys(move.move_uci),
+      movable: { color: undefined, dests: new Map() },
+    });
+    cgRef.current.setAutoShapes([]);
+  };
 
   const handleShowHint = useCallback(() => {
     if (!cgRef.current) return;
@@ -281,6 +340,73 @@ export default function OpeningDrillBoard({
         </div>
         <div ref={boardRef} className="board-frame" />
       </div>
+
+      {lineMoves.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "4px",
+            padding: "8px 11px",
+            borderRadius: "var(--radius-sm)",
+            background: "var(--bg-inset)",
+            border: "1px solid var(--border)",
+            fontSize: "0.78rem",
+          }}
+        >
+          <span style={{ color: "var(--muted)", marginRight: "4px", fontWeight: 600 }}>
+            Line:
+          </span>
+          {lineMoves.map((move, idx) => {
+            const ply = idx + 1;
+            const moveNum = Math.ceil(ply / 2);
+            const showNum = ply % 2 === 1;
+            const isPreviewed = previewIdx === idx;
+            return (
+              <button
+                key={`${move.node_id}-${idx}`}
+                type="button"
+                onClick={() => handlePreviewStep(idx)}
+                className="mono"
+                style={{
+                  border: isPreviewed
+                    ? "1px solid var(--accent)"
+                    : "1px solid transparent",
+                  borderRadius: "5px",
+                  padding: "2px 5px",
+                  background: isPreviewed
+                    ? "var(--accent-soft)"
+                    : idx === lineMoves.length - 1
+                      ? "rgba(255,255,255,0.06)"
+                      : "transparent",
+                  color: move.is_user_move ? "var(--accent)" : "var(--text-soft)",
+                  fontSize: "0.76rem",
+                }}
+                title="Click to inspect this position in the line"
+              >
+                {showNum ? `${moveNum}. ` : ""}
+                {move.move_san}
+              </button>
+            );
+          })}
+          <span className="mono" style={{ color: "var(--good)", fontWeight: 700, marginLeft: "2px" }}>
+            {lineMoves.length % 2 === 0
+              ? `${Math.floor(lineMoves.length / 2) + 1}. ?`
+              : `${Math.floor(lineMoves.length / 2) + 1}... ?`}
+          </span>
+          {previewIdx !== null && (
+            <button
+              type="button"
+              className="btn-ghost accent"
+              onClick={() => handlePreviewStep(null)}
+              style={{ marginLeft: "auto", padding: "2px 8px", fontSize: "0.72rem" }}
+            >
+              Return to Drill
+            </button>
+          )}
+        </div>
+      )}
 
       <div className={`feedback-card ${status !== "prompt" ? status : ""}`}>
         {status === "prompt" && (

@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "tsc --outDir /tmp/chessopreps-web-test --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --rootDir src src/lib/chessTensor.ts src/lib/engines.ts src/lib/maiaVocab.ts && node -e \"require('fs').writeFileSync('/tmp/chessopreps-web-test/package.json','{\\\"type\\\":\\\"module\\\"}')\" && node --test tests/chessTensor.test.mjs",
     "postinstall": "node -e \"const fs=require('fs'),p=require('path');const src=p.join('node_modules','onnxruntime-web','dist'),dst=p.join('public','engines','ort');if(fs.existsSync(src)){fs.mkdirSync(dst,{recursive:true});for(const f of ['ort-wasm-simd-threaded.wasm','ort-wasm-simd-threaded.mjs']){const s=p.join(src,f);if(fs.existsSync(s))fs.copyFileSync(s,p.join(dst,f));}}\""
   },
   "dependencies": {

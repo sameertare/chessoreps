@@ -8,12 +8,24 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app.coaching import (
+    COACHING_MODEL_VERSION,
+    generate_deterministic_coaching,
+    maybe_enhance_with_llm,
+)
 from app.db import close_pool, get_conn, open_pool
+from app.embeddings import compute_structure_embedding, format_pgvector
 from app.pgn_parser import (
     create_initial_card_state,
     parse_pgn_grouped,
     parse_pgn_to_edges,
     review_fsrs_card,
+)
+from app.repertoire_graph import (
+    build_path_to_position,
+    build_repertoire_tree,
+    get_opponent_replies,
+    order_due_cards_by_line,
 )
 
 DEFAULT_USER_ID = UUID(int=1)
@@ -32,7 +44,7 @@ app = FastAPI(title="ChessOpreps API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=["http://localhost:3000", "http://localhost:3001"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -45,6 +57,89 @@ class DrillReviewRequest(BaseModel):
     user_id: UUID = DEFAULT_USER_ID
 
 
+class CoachingExplainRequest(BaseModel):
+    node_id: UUID
+    user_id: UUID = DEFAULT_USER_ID
+    human_move_uci: str | None = None
+    human_move_san: str | None = None
+    human_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    maia_elo: int | None = None
+    stockfish_eval_cp: int | None = None
+    stockfish_pv: list[str] = Field(default_factory=list)
+    force_refresh: bool = False
+
+
+async def _ensure_missing_embeddings(
+    conn,
+    user_id: UUID,
+    batch_limit: int = 500,
+) -> None:
+    """Backfill structure_embedding in bounded batches for nodes missing pgvector vectors."""
+    async with conn.cursor() as cur:
+        await cur.execute(
+            """
+            SELECT n.id, n.normalized_fen
+            FROM repertoire_nodes n
+            JOIN repertoires r ON r.id = n.repertoire_id
+            WHERE r.user_id = %s AND n.structure_embedding IS NULL
+            LIMIT %s
+            """,
+            (user_id, batch_limit),
+        )
+        missing = await cur.fetchall()
+        if not missing:
+            return
+        params = [
+            (format_pgvector(compute_structure_embedding(row["normalized_fen"])), row["id"])
+            for row in missing
+        ]
+        await cur.executemany(
+            """
+            UPDATE repertoire_nodes
+            SET structure_embedding = %s::vector
+            WHERE id = %s
+            """,
+            params,
+        )
+
+
+async def _query_similar_positions(
+    conn,
+    node_id: UUID,
+    user_id: UUID,
+    target_fen: str,
+    limit: int = 4,
+) -> list[dict]:
+    """Return structurally similar positions via pgvector cosine distance."""
+    await _ensure_missing_embeddings(conn, user_id)
+    target_vec = format_pgvector(compute_structure_embedding(target_fen))
+    async with conn.cursor() as cur:
+        await cur.execute(
+            """
+            SELECT
+                n.id::text AS node_id,
+                n.repertoire_id::text AS repertoire_id,
+                r.title AS repertoire_title,
+                r.side,
+                n.normalized_fen,
+                n.move_uci,
+                n.move_san,
+                n.eco_code,
+                n.opening_name,
+                ROUND((1 - (n.structure_embedding <=> %s::vector))::numeric, 4)::float AS similarity
+            FROM repertoire_nodes n
+            JOIN repertoires r ON r.id = n.repertoire_id
+            WHERE r.user_id = %s
+              AND n.id <> %s
+              AND n.structure_embedding IS NOT NULL
+            ORDER BY n.structure_embedding <=> %s::vector ASC
+            LIMIT %s
+            """,
+            (target_vec, user_id, node_id, target_vec, limit),
+        )
+        return await cur.fetchall()
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -52,6 +147,7 @@ async def health() -> dict[str, str]:
 
 @app.get("/api/repertoires")
 async def list_repertoires(user_id: UUID = Query(DEFAULT_USER_ID)) -> list[dict]:
+    now = datetime.now(timezone.utc)
     async with get_conn() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -61,7 +157,7 @@ async def list_repertoires(user_id: UUID = Query(DEFAULT_USER_ID)) -> list[dict]
                     r.title,
                     r.side,
                     COUNT(DISTINCT n.id)::int AS total_nodes,
-                    COUNT(DISTINCT CASE WHEN c.due_at <= NOW() THEN c.node_id END)::int AS due_count
+                    COUNT(DISTINCT CASE WHEN c.due_at <= %s THEN c.node_id END)::int AS due_count
                 FROM repertoires r
                 LEFT JOIN repertoire_nodes n ON n.repertoire_id = r.id
                 LEFT JOIN user_srs_cards c
@@ -70,7 +166,7 @@ async def list_repertoires(user_id: UUID = Query(DEFAULT_USER_ID)) -> list[dict]
                 GROUP BY r.id, r.title, r.side, r.created_at
                 ORDER BY r.created_at DESC, r.title ASC
                 """,
-                (user_id,),
+                (now, user_id),
             )
             return await cur.fetchall()
 
@@ -154,6 +250,9 @@ async def import_repertoire(
                     group_cards = 0
 
                     for edge in edges:
+                        embedding_literal = format_pgvector(
+                            compute_structure_embedding(edge.normalized_fen)
+                        )
                         await cur.execute(
                             """
                             INSERT INTO repertoire_nodes (
@@ -166,12 +265,14 @@ async def import_repertoire(
                                 opening_name,
                                 theory_comment,
                                 nags,
-                                is_user_move
+                                is_user_move,
+                                structure_embedding
                             )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
                             ON CONFLICT (repertoire_id, normalized_fen, move_uci)
                             DO UPDATE SET
-                                theory_comment = COALESCE(EXCLUDED.theory_comment, repertoire_nodes.theory_comment)
+                                theory_comment = COALESCE(EXCLUDED.theory_comment, repertoire_nodes.theory_comment),
+                                structure_embedding = COALESCE(repertoire_nodes.structure_embedding, EXCLUDED.structure_embedding)
                             RETURNING id, is_user_move
                             """,
                             (
@@ -185,6 +286,7 @@ async def import_repertoire(
                                 edge.theory_comment,
                                 edge.nags,
                                 edge.is_user_move,
+                                embedding_literal,
                             ),
                         )
                         node_row = await cur.fetchone()
@@ -230,9 +332,31 @@ async def get_due_drills(
     repertoire_id: UUID,
     user_id: UUID = Query(DEFAULT_USER_ID),
     limit: int = Query(50, ge=1, le=200),
+    mode: Literal["line", "due"] = Query("line"),
 ) -> dict:
+    now = datetime.now(timezone.utc)
     async with get_conn() as conn:
         async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT
+                    id,
+                    normalized_fen,
+                    parent_normalized_fen,
+                    move_uci,
+                    move_san,
+                    eco_code,
+                    opening_name,
+                    theory_comment,
+                    nags,
+                    is_user_move
+                FROM repertoire_nodes
+                WHERE repertoire_id = %s
+                """,
+                (repertoire_id,),
+            )
+            all_nodes = await cur.fetchall()
+
             await cur.execute(
                 """
                 SELECT
@@ -254,22 +378,224 @@ async def get_due_drills(
                 WHERE n.repertoire_id = %s
                   AND c.user_id = %s
                   AND n.is_user_move = TRUE
-                  AND c.due_at <= NOW()
+                  AND c.due_at <= %s
                 ORDER BY c.due_at ASC, n.id ASC
                 LIMIT %s
                 """,
-                (repertoire_id, user_id, limit),
+                (repertoire_id, user_id, now, limit),
             )
             rows = await cur.fetchall()
 
     cards = []
+    due_by_parent_fen: dict[str, list[str]] = {}
     for row in rows:
         item = dict(row)
         if isinstance(item.get("due_at"), datetime):
             item["due_at"] = item["due_at"].isoformat()
         cards.append(item)
+        if item.get("parent_normalized_fen"):
+            due_by_parent_fen.setdefault(item["parent_normalized_fen"], []).append(
+                item["node_id"]
+            )
 
-    return {"repertoire_id": str(repertoire_id), "cards": cards}
+    if mode == "line":
+        cards = order_due_cards_by_line(all_nodes, cards)
+
+    for item in cards:
+        item["line_moves"] = build_path_to_position(
+            all_nodes, item.get("parent_normalized_fen")
+        )
+        item["opponent_replies"] = get_opponent_replies(
+            all_nodes, item["normalized_fen"], due_by_parent_fen
+        )
+
+    return {"repertoire_id": str(repertoire_id), "mode": mode, "cards": cards}
+
+
+@app.get("/api/repertoires/{repertoire_id}/tree")
+async def get_repertoire_tree(
+    repertoire_id: UUID,
+    user_id: UUID = Query(DEFAULT_USER_ID),
+) -> dict:
+    now = datetime.now(timezone.utc)
+    async with get_conn() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id, title, side FROM repertoires WHERE id = %s AND user_id = %s",
+                (repertoire_id, user_id),
+            )
+            rep = await cur.fetchone()
+            if rep is None:
+                raise HTTPException(status_code=404, detail="Repertoire not found.")
+
+            await cur.execute(
+                """
+                SELECT
+                    n.id,
+                    n.normalized_fen,
+                    n.parent_normalized_fen,
+                    n.move_uci,
+                    n.move_san,
+                    n.eco_code,
+                    n.opening_name,
+                    n.theory_comment,
+                    n.nags,
+                    n.is_user_move,
+                    (c.due_at IS NOT NULL AND c.due_at <= %s) AS is_due
+                FROM repertoire_nodes n
+                LEFT JOIN user_srs_cards c
+                    ON c.node_id = n.id AND c.user_id = %s
+                WHERE n.repertoire_id = %s
+                """,
+                (now, user_id, repertoire_id),
+            )
+            nodes = await cur.fetchall()
+
+    due_ids = {str(row["id"]) for row in nodes if row.get("is_due")}
+    tree = build_repertoire_tree(nodes, due_ids)
+    return {
+        "repertoire_id": str(repertoire_id),
+        "title": rep["title"],
+        "side": rep["side"],
+        "nodes": tree,
+    }
+
+
+@app.get("/api/nodes/{node_id}/similar")
+async def get_similar_positions(
+    node_id: UUID,
+    user_id: UUID = Query(DEFAULT_USER_ID),
+    limit: int = Query(4, ge=1, le=12),
+) -> dict:
+    async with get_conn() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    SELECT n.id, n.normalized_fen, n.move_san
+                    FROM repertoire_nodes n
+                    JOIN repertoires r ON r.id = n.repertoire_id
+                    WHERE n.id = %s AND r.user_id = %s
+                    """,
+                    (node_id, user_id),
+                )
+                node = await cur.fetchone()
+                if node is None:
+                    raise HTTPException(status_code=404, detail="Repertoire node not found.")
+
+            similar = await _query_similar_positions(
+                conn, node_id, user_id, node["normalized_fen"], limit=limit
+            )
+
+    return {
+        "node_id": str(node_id),
+        "move_san": node["move_san"],
+        "similar_positions": similar,
+    }
+
+
+@app.post("/api/coaching/explain")
+async def explain_move_coaching(req: CoachingExplainRequest) -> dict:
+    async with get_conn() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    SELECT
+                        n.id,
+                        n.parent_normalized_fen,
+                        n.normalized_fen,
+                        n.move_uci,
+                        n.move_san,
+                        n.eco_code,
+                        n.opening_name,
+                        n.theory_comment
+                    FROM repertoire_nodes n
+                    JOIN repertoires r ON r.id = n.repertoire_id
+                    WHERE n.id = %s AND r.user_id = %s
+                    """,
+                    (req.node_id, req.user_id),
+                )
+                node = await cur.fetchone()
+                if node is None:
+                    raise HTTPException(status_code=404, detail="Repertoire node not found.")
+
+                cache_key = (
+                    f"{req.node_id}:{req.human_move_uci or 'none'}:"
+                    f"{req.maia_elo or 1500}:{COACHING_MODEL_VERSION}"
+                )
+
+                cached_coaching = None
+                if not req.force_refresh:
+                    await cur.execute(
+                        """
+                        SELECT coaching_json, model_version
+                        FROM coaching_cache
+                        WHERE cache_key = %s
+                        """,
+                        (cache_key,),
+                    )
+                    cache_row = await cur.fetchone()
+                    if cache_row is not None:
+                        raw_json = cache_row["coaching_json"]
+                        cached_coaching = (
+                            json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+                        )
+
+                if cached_coaching is None:
+                    parent_fen = (
+                        node["parent_normalized_fen"]
+                        or "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+                    )
+                    base = generate_deterministic_coaching(
+                        parent_fen=parent_fen,
+                        expected_move_uci=node["move_uci"],
+                        expected_move_san=node["move_san"],
+                        opening_name=node["opening_name"],
+                        eco_code=node["eco_code"],
+                        theory_comment=node["theory_comment"],
+                        human_move_uci=req.human_move_uci,
+                        human_move_san=req.human_move_san,
+                        human_probability=req.human_probability,
+                        maia_elo=req.maia_elo,
+                        stockfish_eval_cp=req.stockfish_eval_cp,
+                        stockfish_pv=req.stockfish_pv,
+                    )
+                    coaching = maybe_enhance_with_llm(
+                        base_coaching=base,
+                        parent_fen=parent_fen,
+                        expected_move_san=node["move_san"],
+                        opening_name=node["opening_name"],
+                        human_move_san=req.human_move_san,
+                    )
+                    await cur.execute(
+                        """
+                        INSERT INTO coaching_cache (cache_key, coaching_json, model_version)
+                        VALUES (%s, %s::jsonb, %s)
+                        ON CONFLICT (cache_key)
+                        DO UPDATE SET
+                            coaching_json = EXCLUDED.coaching_json,
+                            model_version = EXCLUDED.model_version,
+                            created_at = NOW()
+                        """,
+                        (cache_key, json.dumps(coaching), COACHING_MODEL_VERSION),
+                    )
+                    was_cached = False
+                else:
+                    coaching = cached_coaching
+                    was_cached = True
+
+            similar = await _query_similar_positions(
+                conn, req.node_id, req.user_id, node["normalized_fen"], limit=3
+            )
+
+    return {
+        "node_id": str(req.node_id),
+        "cached": was_cached,
+        "model_version": COACHING_MODEL_VERSION,
+        "coaching": coaching,
+        "similar_positions": similar,
+    }
 
 
 @app.post("/api/drills/review")
