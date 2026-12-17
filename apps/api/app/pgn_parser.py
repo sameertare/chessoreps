@@ -115,6 +115,114 @@ def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[Parse
     return default_title, list(edges_by_key.values())
 
 
+def parse_pgn_grouped(
+    pgn_text: str,
+    side: str,
+) -> list[tuple[str, list[ParsedEdge]]]:
+    """Parse PGN text into separate edge lists grouped by Opening header (or Variation/Event)."""
+    normalized_side = side.lower()
+    if normalized_side not in ("white", "black"):
+        raise ValueError("side must be 'white' or 'black'")
+
+    stream = io.StringIO(pgn_text)
+    groups: dict[str, dict[tuple[str, str], ParsedEdge]] = {}
+
+    def walk(
+        node: chess.pgn.GameNode,
+        board: chess.Board,
+        eco_code: str | None,
+        opening_name: str | None,
+        edges_by_key: dict[tuple[str, str], ParsedEdge],
+    ) -> None:
+        for child in node.variations:
+            move = child.move
+            if move is None:
+                continue
+
+            parent_fen = normalize_fen(board)
+            move_san = board.san(move)
+            move_uci = move.uci()
+            is_user_move = (
+                (board.turn == chess.WHITE and normalized_side == "white")
+                or (board.turn == chess.BLACK and normalized_side == "black")
+            )
+
+            board.push(move)
+            child_fen = normalize_fen(board)
+
+            raw_comments = getattr(child, "comments", None)
+            if raw_comments:
+                joined = "\n".join(c.strip() for c in raw_comments if c and c.strip())
+                comment = joined or None
+            else:
+                single_comment = getattr(child, "comment", "")
+                comment = single_comment.strip() if single_comment else None
+            nags = sorted(int(nag) for nag in child.nags)
+            key = (child_fen, move_uci)
+
+            if key in edges_by_key:
+                existing = edges_by_key[key]
+                if comment and comment not in (existing.theory_comment or ""):
+                    existing.theory_comment = (
+                        f"{existing.theory_comment}\n{comment}".strip()
+                        if existing.theory_comment
+                        else comment
+                    )
+                if nags:
+                    existing.nags = sorted(set(existing.nags) | set(nags))
+            else:
+                edges_by_key[key] = ParsedEdge(
+                    parent_normalized_fen=parent_fen,
+                    normalized_fen=child_fen,
+                    move_uci=move_uci,
+                    move_san=move_san,
+                    eco_code=eco_code,
+                    opening_name=opening_name,
+                    theory_comment=comment,
+                    nags=nags,
+                    is_user_move=is_user_move,
+                )
+
+            walk(child, board, eco_code, opening_name, edges_by_key)
+            board.pop()
+
+    while True:
+        game = chess.pgn.read_game(stream)
+        if game is None:
+            break
+
+        eco_code = game.headers.get("ECO")
+        if eco_code == "?":
+            eco_code = None
+
+        raw_name = (
+            game.headers.get("Opening")
+            or game.headers.get("Variation")
+            or game.headers.get("Event")
+        )
+        group_title = (
+            raw_name.strip()
+            if raw_name and raw_name.strip() != "?"
+            else "Untitled Repertoire"
+        )
+
+        edges_by_key = groups.setdefault(group_title, {})
+        board = game.board()
+        walk(
+            game,
+            board,
+            eco_code,
+            group_title if group_title != "Untitled Repertoire" else None,
+            edges_by_key,
+        )
+
+    return [
+        (group_title, list(edges_by_key.values()))
+        for group_title, edges_by_key in groups.items()
+        if edges_by_key
+    ]
+
+
 _scheduler = Scheduler()
 
 RATING_MAP: dict[int, Rating] = {

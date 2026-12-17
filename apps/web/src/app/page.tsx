@@ -22,6 +22,7 @@ export default function HomePage() {
 
   const [title, setTitle] = useState("");
   const [side, setSide] = useState<"white" | "black">("black");
+  const [splitByOpening, setSplitByOpening] = useState(true);
   const [pgnText, setPgnText] = useState("");
   const [pgnFile, setPgnFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
@@ -33,8 +34,11 @@ export default function HomePage() {
       if (!res.ok) return;
       const data: RepertoireSummary[] = await res.json();
       setRepertoires(data);
-      if (data.length > 0 && !selectedRepId) {
+      if (data.length > 0 && (!selectedRepId || !data.some((r) => r.id === selectedRepId))) {
         setSelectedRepId(data[0].id);
+      } else if (data.length === 0) {
+        setSelectedRepId(null);
+        setDueCards([]);
       }
     } catch {
       // Backend may not be running yet
@@ -73,6 +77,7 @@ export default function HomePage() {
     try {
       const formData = new FormData();
       formData.append("side", side);
+      formData.append("split_by_opening", String(splitByOpening));
       if (title.trim()) formData.append("title", title.trim());
       if (pgnFile) {
         formData.append("file", pgnFile);
@@ -93,8 +98,11 @@ export default function HomePage() {
       }
 
       const result = await res.json();
+      const repCount = result.repertoires_created ?? 1;
       setStatusMessage(
-        `Imported "${result.title}": ${result.nodes_imported} nodes, ${result.cards_created} drill cards.`
+        repCount > 1
+          ? `Imported ${repCount} repertoires (${result.nodes_imported} nodes, ${result.cards_created} drill cards).`
+          : `Imported "${result.title}": ${result.nodes_imported} nodes, ${result.cards_created} drill cards.`
       );
       setTitle("");
       setPgnText("");
@@ -106,6 +114,19 @@ export default function HomePage() {
       setStatusMessage(err instanceof Error ? err.message : "Import error");
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleDeleteRepertoire = async (repId: string, repTitle: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/repertoires/${repId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to delete repertoire");
+      setStatusMessage(`Deleted "${repTitle}".`);
+      await fetchRepertoires();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Delete error");
     }
   };
 
@@ -200,6 +221,23 @@ export default function HomePage() {
               />
             </label>
 
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "0.88rem",
+                color: "var(--muted)",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={splitByOpening}
+                onChange={(e) => setSplitByOpening(e.target.checked)}
+              />
+              <span>Split multi-game PGN by Opening header</span>
+            </label>
+
             <label style={{ display: "grid", gap: "4px", fontSize: "0.9rem" }}>
               <span>Repertoire Side</span>
               <select
@@ -262,35 +300,67 @@ export default function HomePage() {
           </form>
 
           <div style={{ display: "grid", gap: "8px" }}>
-            <h3 style={{ margin: 0, fontSize: "1rem" }}>Repertoires</h3>
+            <h3 style={{ margin: 0, fontSize: "1rem" }}>
+              Repertoires ({repertoires.length})
+            </h3>
             {repertoires.length === 0 ? (
               <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.9rem" }}>
                 No repertoires imported yet.
               </p>
             ) : (
-              repertoires.map((rep) => (
-                <button
-                  key={rep.id}
-                  type="button"
-                  onClick={() => setSelectedRepId(rep.id)}
-                  style={{
-                    textAlign: "left",
-                    padding: "10px 12px",
-                    borderRadius: "8px",
-                    border:
-                      selectedRepId === rep.id
-                        ? "1px solid var(--accent)"
-                        : "1px solid var(--border)",
-                    background: "var(--bg)",
-                    color: "var(--text)",
-                  }}
-                >
-                  <div style={{ fontWeight: 600 }}>{rep.title}</div>
-                  <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                    {rep.side} · {rep.due_count} due / {rep.total_nodes} nodes
+              <div style={{ display: "grid", gap: "8px", maxHeight: "360px", overflowY: "auto" }}>
+                {repertoires.map((rep) => (
+                  <div
+                    key={rep.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border:
+                        selectedRepId === rep.id
+                          ? "1px solid var(--accent)"
+                          : "1px solid var(--border)",
+                      background: "var(--bg)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRepId(rep.id)}
+                      style={{
+                        flex: 1,
+                        textAlign: "left",
+                        border: "none",
+                        background: "transparent",
+                        color: "var(--text)",
+                        padding: 0,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, fontSize: "0.92rem" }}>{rep.title}</div>
+                      <div style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+                        {rep.side} · {rep.due_count} due / {rep.total_nodes} nodes
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete repertoire"
+                      onClick={() => handleDeleteRepertoire(rep.id, rep.title)}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        color: "var(--muted)",
+                        fontSize: "1rem",
+                        padding: "2px 6px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      ×
+                    </button>
                   </div>
-                </button>
-              ))
+                ))}
+              </div>
             )}
           </div>
         </section>

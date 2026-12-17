@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.db import close_pool, get_conn, open_pool
 from app.pgn_parser import (
     create_initial_card_state,
+    parse_pgn_grouped,
     parse_pgn_to_edges,
     review_fsrs_card,
 )
@@ -67,17 +68,39 @@ async def list_repertoires(user_id: UUID = Query(DEFAULT_USER_ID)) -> list[dict]
                     ON c.node_id = n.id AND c.user_id = r.user_id
                 WHERE r.user_id = %s
                 GROUP BY r.id, r.title, r.side, r.created_at
-                ORDER BY r.created_at DESC
+                ORDER BY r.created_at DESC, r.title ASC
                 """,
                 (user_id,),
             )
             return await cur.fetchall()
 
 
+@app.delete("/api/repertoires/{repertoire_id}")
+async def delete_repertoire(
+    repertoire_id: UUID,
+    user_id: UUID = Query(DEFAULT_USER_ID),
+) -> dict:
+    async with get_conn() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                DELETE FROM repertoires
+                WHERE id = %s AND user_id = %s
+                RETURNING id
+                """,
+                (repertoire_id, user_id),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Repertoire not found.")
+    return {"deleted": True, "repertoire_id": str(repertoire_id)}
+
+
 @app.post("/api/repertoires/import")
 async def import_repertoire(
     side: Literal["white", "black"] = Form(...),
     title: str | None = Form(None),
+    split_by_opening: bool = Form(True),
     pgn_text: str | None = Form(None),
     file: UploadFile | None = File(None),
     user_id: UUID = Form(DEFAULT_USER_ID),
@@ -92,89 +115,113 @@ async def import_repertoire(
     if not raw_pgn.strip():
         raise HTTPException(status_code=400, detail="Provide a non-empty .pgn file or pgn_text.")
 
+    custom_title = title.strip() if title and title.strip() else None
+
     try:
-        default_title, edges = parse_pgn_to_edges(raw_pgn, side)
+        if split_by_opening and custom_title is None:
+            groups = parse_pgn_grouped(raw_pgn, side)
+        else:
+            default_title, edges = parse_pgn_to_edges(raw_pgn, side)
+            groups = (
+                [(custom_title or default_title or "Untitled Repertoire", edges)]
+                if edges
+                else []
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if not edges:
+    if not groups:
         raise HTTPException(status_code=400, detail="No valid chess moves found in PGN.")
 
-    final_title = (
-        title.strip()
-        if title and title.strip()
-        else (default_title or "Untitled Repertoire")
-    )
+    created_repertoires: list[dict] = []
+    total_nodes = 0
+    total_cards = 0
 
-    cards_created = 0
     async with get_conn() as conn:
         async with conn.transaction():
             async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    INSERT INTO repertoires (user_id, title, side)
-                    VALUES (%s, %s, %s)
-                    RETURNING id
-                    """,
-                    (user_id, final_title, side),
-                )
-                rep_row = await cur.fetchone()
-                repertoire_id = rep_row["id"]
-
-                for edge in edges:
+                for group_title, edges in groups:
                     await cur.execute(
                         """
-                        INSERT INTO repertoire_nodes (
-                            repertoire_id,
-                            normalized_fen,
-                            parent_normalized_fen,
-                            move_uci,
-                            move_san,
-                            eco_code,
-                            opening_name,
-                            theory_comment,
-                            nags,
-                            is_user_move
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (repertoire_id, normalized_fen, move_uci)
-                        DO UPDATE SET
-                            theory_comment = COALESCE(EXCLUDED.theory_comment, repertoire_nodes.theory_comment)
-                        RETURNING id, is_user_move
+                        INSERT INTO repertoires (user_id, title, side)
+                        VALUES (%s, %s, %s)
+                        RETURNING id
                         """,
-                        (
-                            repertoire_id,
-                            edge.normalized_fen,
-                            edge.parent_normalized_fen,
-                            edge.move_uci,
-                            edge.move_san,
-                            edge.eco_code,
-                            edge.opening_name,
-                            edge.theory_comment,
-                            edge.nags,
-                            edge.is_user_move,
-                        ),
+                        (user_id, group_title, side),
                     )
-                    node_row = await cur.fetchone()
+                    rep_row = await cur.fetchone()
+                    repertoire_id = rep_row["id"]
+                    group_cards = 0
 
-                    if node_row["is_user_move"]:
-                        card_state, due_at = create_initial_card_state()
+                    for edge in edges:
                         await cur.execute(
                             """
-                            INSERT INTO user_srs_cards (user_id, node_id, card_state, due_at)
-                            VALUES (%s, %s, %s::jsonb, %s)
-                            ON CONFLICT (user_id, node_id) DO NOTHING
+                            INSERT INTO repertoire_nodes (
+                                repertoire_id,
+                                normalized_fen,
+                                parent_normalized_fen,
+                                move_uci,
+                                move_san,
+                                eco_code,
+                                opening_name,
+                                theory_comment,
+                                nags,
+                                is_user_move
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (repertoire_id, normalized_fen, move_uci)
+                            DO UPDATE SET
+                                theory_comment = COALESCE(EXCLUDED.theory_comment, repertoire_nodes.theory_comment)
+                            RETURNING id, is_user_move
                             """,
-                            (user_id, node_row["id"], json.dumps(card_state), due_at),
+                            (
+                                repertoire_id,
+                                edge.normalized_fen,
+                                edge.parent_normalized_fen,
+                                edge.move_uci,
+                                edge.move_san,
+                                edge.eco_code,
+                                edge.opening_name,
+                                edge.theory_comment,
+                                edge.nags,
+                                edge.is_user_move,
+                            ),
                         )
-                        cards_created += cur.rowcount
+                        node_row = await cur.fetchone()
 
+                        if node_row["is_user_move"]:
+                            card_state, due_at = create_initial_card_state()
+                            await cur.execute(
+                                """
+                                INSERT INTO user_srs_cards (user_id, node_id, card_state, due_at)
+                                VALUES (%s, %s, %s::jsonb, %s)
+                                ON CONFLICT (user_id, node_id) DO NOTHING
+                                """,
+                                (user_id, node_row["id"], json.dumps(card_state), due_at),
+                            )
+                            group_cards += cur.rowcount
+
+                    total_nodes += len(edges)
+                    total_cards += group_cards
+                    created_repertoires.append(
+                        {
+                            "repertoire_id": str(repertoire_id),
+                            "title": group_title,
+                            "side": side,
+                            "nodes_imported": len(edges),
+                            "cards_created": group_cards,
+                        }
+                    )
+
+    first = created_repertoires[0]
     return {
-        "repertoire_id": str(repertoire_id),
-        "title": final_title,
+        "repertoire_id": first["repertoire_id"],
+        "title": first["title"],
         "side": side,
-        "nodes_imported": len(edges),
-        "cards_created": cards_created,
+        "repertoires_created": len(created_repertoires),
+        "repertoires": created_repertoires,
+        "nodes_imported": total_nodes,
+        "cards_created": total_cards,
     }
 
 
