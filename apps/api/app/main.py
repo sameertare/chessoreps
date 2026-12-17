@@ -1,15 +1,20 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+from pathlib import Path
+import re
 from typing import Literal
 from uuid import UUID
 
+import chess
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app.analytics import compute_fsrs_analytics
 from app.coaching import (
     COACHING_MODEL_VERSION,
+    active_llm_provider,
     generate_deterministic_coaching,
     maybe_enhance_with_llm,
 )
@@ -17,6 +22,8 @@ from app.db import close_pool, get_conn, open_pool
 from app.embeddings import compute_structure_embedding, format_pgvector
 from app.pgn_parser import (
     create_initial_card_state,
+    export_nodes_to_pgn,
+    normalize_fen,
     parse_pgn_grouped,
     parse_pgn_to_edges,
     review_fsrs_card,
@@ -29,11 +36,24 @@ from app.repertoire_graph import (
 )
 
 DEFAULT_USER_ID = UUID(int=1)
+MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
+
+
+async def _apply_migrations() -> None:
+    if not MIGRATIONS_DIR.exists():
+        return
+    sql_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
+    async with get_conn() as conn:
+        for sql_file in sql_files:
+            sql_text = sql_file.read_text(encoding="utf-8")
+            if sql_text.strip():
+                await conn.execute(sql_text)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await open_pool()
+    await _apply_migrations()
     try:
         yield
     finally:
@@ -520,9 +540,10 @@ async def explain_move_coaching(req: CoachingExplainRequest) -> dict:
                 if node is None:
                     raise HTTPException(status_code=404, detail="Repertoire node not found.")
 
+                provider = active_llm_provider()
                 cache_key = (
                     f"{req.node_id}:{req.human_move_uci or 'none'}:"
-                    f"{req.maia_elo or 1500}:{COACHING_MODEL_VERSION}"
+                    f"{req.maia_elo or 1500}:{provider}:{COACHING_MODEL_VERSION}"
                 )
 
                 cached_coaching = None
@@ -596,6 +617,321 @@ async def explain_move_coaching(req: CoachingExplainRequest) -> dict:
         "coaching": coaching,
         "similar_positions": similar,
     }
+
+
+class NodeNoteUpdateRequest(BaseModel):
+    theory_comment: str | None = None
+    user_id: UUID = DEFAULT_USER_ID
+
+
+class RepertoireNodeCreateRequest(BaseModel):
+    parent_normalized_fen: str
+    move: str = Field(min_length=2, max_length=16, description="SAN or UCI move")
+    theory_comment: str | None = None
+    user_id: UUID = DEFAULT_USER_ID
+
+
+class IndexEmbeddingsRequest(BaseModel):
+    repertoire_id: UUID | None = None
+    user_id: UUID = DEFAULT_USER_ID
+
+
+@app.post("/api/repertoires/index-embeddings")
+async def index_repertoire_embeddings(
+    req: IndexEmbeddingsRequest | None = None,
+) -> dict:
+    payload = req or IndexEmbeddingsRequest()
+    indexed_total = 0
+    async with get_conn() as conn:
+        while True:
+            async with conn.transaction():
+                async with conn.cursor() as cur:
+                    if payload.repertoire_id is not None:
+                        await cur.execute(
+                            """
+                            SELECT n.id, n.normalized_fen
+                            FROM repertoire_nodes n
+                            JOIN repertoires r ON r.id = n.repertoire_id
+                            WHERE r.user_id = %s
+                              AND n.repertoire_id = %s
+                              AND n.structure_embedding IS NULL
+                            LIMIT 1000
+                            """,
+                            (payload.user_id, payload.repertoire_id),
+                        )
+                    else:
+                        await cur.execute(
+                            """
+                            SELECT n.id, n.normalized_fen
+                            FROM repertoire_nodes n
+                            JOIN repertoires r ON r.id = n.repertoire_id
+                            WHERE r.user_id = %s
+                              AND n.structure_embedding IS NULL
+                            LIMIT 1000
+                            """,
+                            (payload.user_id,),
+                        )
+                    rows = await cur.fetchall()
+                    if not rows:
+                        break
+                    params = [
+                        (
+                            format_pgvector(compute_structure_embedding(row["normalized_fen"])),
+                            row["id"],
+                        )
+                        for row in rows
+                    ]
+                    await cur.executemany(
+                        """
+                        UPDATE repertoire_nodes
+                        SET structure_embedding = %s::vector
+                        WHERE id = %s
+                        """,
+                        params,
+                    )
+                    indexed_total += len(rows)
+
+    return {"indexed_nodes": indexed_total, "remaining": 0}
+
+
+@app.patch("/api/nodes/{node_id}")
+async def update_node_note(node_id: UUID, req: NodeNoteUpdateRequest) -> dict:
+    cleaned = req.theory_comment.strip() if req.theory_comment and req.theory_comment.strip() else None
+    async with get_conn() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    UPDATE repertoire_nodes n
+                    SET theory_comment = %s
+                    FROM repertoires r
+                    WHERE n.id = %s
+                      AND r.id = n.repertoire_id
+                      AND r.user_id = %s
+                    RETURNING n.id::text AS node_id, n.theory_comment
+                    """,
+                    (cleaned, node_id, req.user_id),
+                )
+                row = await cur.fetchone()
+                if row is None:
+                    raise HTTPException(status_code=404, detail="Repertoire node not found.")
+
+                await cur.execute(
+                    "DELETE FROM coaching_cache WHERE cache_key LIKE %s",
+                    (f"{node_id}:%",),
+                )
+
+    return {"node_id": row["node_id"], "theory_comment": row["theory_comment"]}
+
+
+@app.post("/api/repertoires/{repertoire_id}/nodes")
+async def add_repertoire_node(
+    repertoire_id: UUID,
+    req: RepertoireNodeCreateRequest,
+) -> dict:
+    async with get_conn() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT id, title, side FROM repertoires WHERE id = %s AND user_id = %s",
+                    (repertoire_id, req.user_id),
+                )
+                rep = await cur.fetchone()
+                if rep is None:
+                    raise HTTPException(status_code=404, detail="Repertoire not found.")
+
+                parent_parts = req.parent_normalized_fen.strip().split()
+                full_parent_fen = (
+                    " ".join(parent_parts[:6])
+                    if len(parent_parts) >= 6
+                    else f"{' '.join(parent_parts[:4])} 0 1"
+                )
+                try:
+                    board = chess.Board(full_parent_fen)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail="Invalid parent FEN.") from exc
+
+                raw_move = req.move.strip()
+                move_obj: chess.Move | None = None
+                try:
+                    move_obj = board.parse_san(raw_move)
+                except ValueError:
+                    try:
+                        candidate = chess.Move.from_uci(raw_move.lower())
+                        if candidate in board.legal_moves:
+                            move_obj = candidate
+                    except ValueError:
+                        move_obj = None
+
+                if move_obj is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Illegal move '{raw_move}' for position.",
+                    )
+
+                parent_norm = normalize_fen(board)
+                move_san = board.san(move_obj)
+                move_uci = move_obj.uci()
+                is_user_move = (
+                    (board.turn == chess.WHITE and rep["side"] == "white")
+                    or (board.turn == chess.BLACK and rep["side"] == "black")
+                )
+                board.push(move_obj)
+                child_norm = normalize_fen(board)
+                cleaned_comment = (
+                    req.theory_comment.strip()
+                    if req.theory_comment and req.theory_comment.strip()
+                    else None
+                )
+                embedding_literal = format_pgvector(compute_structure_embedding(child_norm))
+
+                await cur.execute(
+                    """
+                    INSERT INTO repertoire_nodes (
+                        repertoire_id,
+                        normalized_fen,
+                        parent_normalized_fen,
+                        move_uci,
+                        move_san,
+                        opening_name,
+                        theory_comment,
+                        nags,
+                        is_user_move,
+                        structure_embedding
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, '{}', %s, %s::vector)
+                    ON CONFLICT (repertoire_id, normalized_fen, move_uci)
+                    DO UPDATE SET
+                        theory_comment = COALESCE(EXCLUDED.theory_comment, repertoire_nodes.theory_comment)
+                    RETURNING id::text AS node_id, normalized_fen, parent_normalized_fen, move_uci, move_san, theory_comment, is_user_move
+                    """,
+                    (
+                        repertoire_id,
+                        child_norm,
+                        parent_norm,
+                        move_uci,
+                        move_san,
+                        rep["title"],
+                        cleaned_comment,
+                        is_user_move,
+                        embedding_literal,
+                    ),
+                )
+                node_row = await cur.fetchone()
+
+                card_created = False
+                if is_user_move:
+                    card_state, due_at = create_initial_card_state()
+                    await cur.execute(
+                        """
+                        INSERT INTO user_srs_cards (user_id, node_id, card_state, due_at)
+                        VALUES (%s, %s, %s::jsonb, %s)
+                        ON CONFLICT (user_id, node_id) DO NOTHING
+                        """,
+                        (req.user_id, node_row["node_id"], json.dumps(card_state), due_at),
+                    )
+                    card_created = cur.rowcount > 0
+
+    return {**node_row, "card_created": card_created}
+
+
+@app.get("/api/repertoires/{repertoire_id}/export")
+async def export_repertoire_pgn(
+    repertoire_id: UUID,
+    user_id: UUID = Query(DEFAULT_USER_ID),
+) -> dict:
+    async with get_conn() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id, title, side FROM repertoires WHERE id = %s AND user_id = %s",
+                (repertoire_id, user_id),
+            )
+            rep = await cur.fetchone()
+            if rep is None:
+                raise HTTPException(status_code=404, detail="Repertoire not found.")
+
+            await cur.execute(
+                """
+                SELECT
+                    id,
+                    normalized_fen,
+                    parent_normalized_fen,
+                    move_uci,
+                    move_san,
+                    eco_code,
+                    opening_name,
+                    theory_comment,
+                    nags
+                FROM repertoire_nodes
+                WHERE repertoire_id = %s
+                """,
+                (repertoire_id,),
+            )
+            nodes = await cur.fetchall()
+
+    pgn = export_nodes_to_pgn(rep["title"], rep["side"], nodes)
+    slug = re.sub(r"[^a-z0-9]+", "-", rep["title"].lower()).strip("-") or "repertoire"
+    return {
+        "repertoire_id": str(repertoire_id),
+        "title": rep["title"],
+        "filename": f"{slug}.pgn",
+        "pgn": pgn,
+    }
+
+
+@app.get("/api/analytics")
+async def get_fsrs_analytics(
+    user_id: UUID = Query(DEFAULT_USER_ID),
+    repertoire_id: UUID | None = Query(None),
+) -> dict:
+    now = datetime.now(timezone.utc)
+    async with get_conn() as conn:
+        async with conn.cursor() as cur:
+            if repertoire_id is not None:
+                await cur.execute(
+                    """
+                    SELECT
+                        c.node_id,
+                        c.card_state,
+                        c.due_at,
+                        c.last_reviewed_at,
+                        n.repertoire_id,
+                        n.move_san,
+                        n.opening_name,
+                        n.eco_code,
+                        r.title AS repertoire_title,
+                        r.side
+                    FROM user_srs_cards c
+                    JOIN repertoire_nodes n ON n.id = c.node_id
+                    JOIN repertoires r ON r.id = n.repertoire_id
+                    WHERE c.user_id = %s AND r.id = %s
+                    """,
+                    (user_id, repertoire_id),
+                )
+            else:
+                await cur.execute(
+                    """
+                    SELECT
+                        c.node_id,
+                        c.card_state,
+                        c.due_at,
+                        c.last_reviewed_at,
+                        n.repertoire_id,
+                        n.move_san,
+                        n.opening_name,
+                        n.eco_code,
+                        r.title AS repertoire_title,
+                        r.side
+                    FROM user_srs_cards c
+                    JOIN repertoire_nodes n ON n.id = c.node_id
+                    JOIN repertoires r ON r.id = n.repertoire_id
+                    WHERE c.user_id = %s
+                    """,
+                    (user_id,),
+                )
+            rows = await cur.fetchall()
+
+    return compute_fsrs_analytics(rows, now=now)
 
 
 @app.post("/api/drills/review")

@@ -116,6 +116,15 @@ export default function CoachingPanel({
           <span className="badge" style={{ fontSize: "0.7rem" }}>
             pgvector
           </span>
+          {data?.coaching.source && (
+            <span className="badge due" style={{ fontSize: "0.68rem" }}>
+              {data.coaching.source === "gemini"
+                ? "Gemini"
+                : data.coaching.source === "openai"
+                  ? "OpenAI"
+                  : "Neuro-Symbolic"}
+            </span>
+          )}
           {data?.cached && (
             <span className="badge eco" style={{ fontSize: "0.68rem" }}>
               Cached

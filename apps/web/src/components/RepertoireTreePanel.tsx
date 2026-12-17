@@ -1,5 +1,10 @@
 "use client";
 
+import { FormEvent, useState } from "react";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const START_NORMALIZED_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
+
 export interface RepertoireTreeNode {
   node_id: string;
   ply: number;
@@ -17,11 +22,13 @@ export interface RepertoireTreeNode {
 }
 
 interface RepertoireTreePanelProps {
+  repertoireId: string;
   title: string;
   side: "white" | "black";
   nodes: RepertoireTreeNode[];
   loading: boolean;
   onSelectDueNode?: (nodeId: string) => void;
+  onTreeChanged?: () => Promise<void> | void;
 }
 
 function formatMoveLabel(ply: number, san: string): string {
@@ -31,24 +38,122 @@ function formatMoveLabel(ply: number, san: string): string {
 }
 
 export default function RepertoireTreePanel({
+  repertoireId,
   title,
   side,
   nodes,
   loading,
   onSelectDueNode,
+  onTreeChanged,
 }: RepertoireTreePanelProps) {
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+
+  const [addingParentFen, setAddingParentFen] = useState<string | null>(null);
+  const [newMoveInput, setNewMoveInput] = useState("");
+  const [newMoveNote, setNewMoveNote] = useState("");
+  const [addingMove, setAddingMove] = useState(false);
+
+  const [exporting, setExporting] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const handleExportPgn = async () => {
+    setExporting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/repertoires/${repertoireId}/export`);
+      if (!res.ok) throw new Error("Failed to export PGN");
+      const data: { filename: string; pgn: string } = await res.json();
+      const blob = new Blob([data.pgn], { type: "application/x-chess-pgn;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = data.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setFeedback(`Exported ${data.filename}`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Export error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleStartEditNote = (node: RepertoireTreeNode) => {
+    setAddingParentFen(null);
+    setEditingNodeId(node.node_id);
+    setNoteDraft(node.theory_comment ?? "");
+    setFeedback(null);
+  };
+
+  const handleSaveNote = async (e: FormEvent, nodeId: string) => {
+    e.preventDefault();
+    setSavingNote(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/nodes/${nodeId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ theory_comment: noteDraft }),
+      });
+      if (!res.ok) throw new Error("Failed to update note");
+      setEditingNodeId(null);
+      setFeedback("Saved theory note.");
+      await onTreeChanged?.();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Save error");
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleOpenAddMove = (parentFen: string) => {
+    setEditingNodeId(null);
+    setAddingParentFen(parentFen);
+    setNewMoveInput("");
+    setNewMoveNote("");
+    setFeedback(null);
+  };
+
+  const handleAddMove = async (e: FormEvent, parentFen: string) => {
+    e.preventDefault();
+    if (!newMoveInput.trim()) return;
+    setAddingMove(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/repertoires/${repertoireId}/nodes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          parent_normalized_fen: parentFen,
+          move: newMoveInput.trim(),
+          theory_comment: newMoveNote.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "Failed to add move");
+      }
+      const created = await res.json();
+      setAddingParentFen(null);
+      setNewMoveInput("");
+      setNewMoveNote("");
+      setFeedback(`Added ${created.move_san}.`);
+      await onTreeChanged?.();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Add move error");
+    } finally {
+      setAddingMove(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="surface-card" style={{ padding: "24px", color: "var(--muted)" }}>
         Loading repertoire move tree...
-      </div>
-    );
-  }
-
-  if (nodes.length === 0) {
-    return (
-      <div className="surface-card" style={{ padding: "24px", color: "var(--muted)" }}>
-        No moves found in this repertoire.
       </div>
     );
   }
@@ -70,75 +175,222 @@ export default function RepertoireTreePanel({
             Playing as {side === "white" ? "White" : "Black"} · {nodes.length} indexed moves
           </div>
         </div>
-        <span className="badge mono">
-          {nodes.filter((n) => n.is_due).length} due
-        </span>
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+          <span className="badge mono">
+            {nodes.filter((n) => n.is_due).length} due
+          </span>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => handleOpenAddMove(START_NORMALIZED_FEN)}
+            style={{ fontSize: "0.76rem" }}
+          >
+            + Add Root Move
+          </button>
+          <button
+            type="button"
+            className="btn-ghost accent"
+            disabled={exporting || nodes.length === 0}
+            onClick={handleExportPgn}
+            style={{ fontSize: "0.76rem" }}
+          >
+            {exporting ? "Exporting..." : "Export .pgn"}
+          </button>
+        </div>
       </div>
 
-      <div style={{ display: "grid", gap: "6px", maxHeight: "620px", overflowY: "auto", paddingRight: "4px" }}>
-        {nodes.map((node) => {
-          const indentPx = Math.min((node.ply - 1) * 14, 140);
-          return (
-            <div
-              key={node.node_id}
-              style={{
-                marginLeft: `${indentPx}px`,
-                padding: "8px 11px",
-                borderRadius: "var(--radius-sm)",
-                background: node.is_user_move ? "var(--bg-elevated)" : "var(--bg-inset)",
-                border: node.is_due
-                  ? "1px solid rgba(229, 184, 105, 0.45)"
-                  : "1px solid var(--border)",
-                display: "grid",
-                gap: "4px",
-              }}
-            >
+      {feedback && (
+        <div className="badge eco" style={{ width: "fit-content" }}>
+          {feedback}
+        </div>
+      )}
+
+      {addingParentFen === START_NORMALIZED_FEN && (
+        <form
+          onSubmit={(e) => handleAddMove(e, START_NORMALIZED_FEN)}
+          style={{
+            display: "grid",
+            gap: "8px",
+            padding: "10px",
+            borderRadius: "var(--radius-sm)",
+            background: "var(--bg-inset)",
+            border: "1px solid var(--accent)",
+          }}
+        >
+          <div style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--accent)" }}>
+            Add Move from Starting Position
+          </div>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <input
+              type="text"
+              className="text-input mono"
+              value={newMoveInput}
+              onChange={(e) => setNewMoveInput(e.target.value)}
+              placeholder="SAN or UCI (e.g. e4 or d2d4)"
+              style={{ flex: "1 1 160px" }}
+            />
+            <input
+              type="text"
+              className="text-input"
+              value={newMoveNote}
+              onChange={(e) => setNewMoveNote(e.target.value)}
+              placeholder="Optional theory note"
+              style={{ flex: "2 1 220px" }}
+            />
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button type="submit" className="btn-primary" disabled={addingMove} style={{ padding: "5px 12px", fontSize: "0.78rem" }}>
+              {addingMove ? "Adding..." : "Add Move"}
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => setAddingParentFen(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {nodes.length === 0 ? (
+        <div style={{ padding: "12px 0", color: "var(--muted)", fontSize: "0.86rem" }}>
+          No moves found in this repertoire yet. Use &quot;+ Add Root Move&quot; above to start building it.
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: "6px", maxHeight: "620px", overflowY: "auto", paddingRight: "4px" }}>
+          {nodes.map((node) => {
+            const indentPx = Math.min((node.ply - 1) * 14, 140);
+            const isEditing = editingNodeId === node.node_id;
+            const isAddingChild = addingParentFen === node.normalized_fen;
+            return (
               <div
+                key={node.node_id}
                 style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "8px",
-                  flexWrap: "wrap",
+                  marginLeft: `${indentPx}px`,
+                  padding: "8px 11px",
+                  borderRadius: "var(--radius-sm)",
+                  background: node.is_user_move ? "var(--bg-elevated)" : "var(--bg-inset)",
+                  border: node.is_due
+                    ? "1px solid rgba(229, 184, 105, 0.45)"
+                    : "1px solid var(--border)",
+                  display: "grid",
+                  gap: "6px",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span
-                    className="mono"
-                    style={{
-                      fontWeight: node.is_user_move ? 700 : 500,
-                      fontSize: "0.84rem",
-                      color: node.is_user_move ? "var(--accent)" : "var(--text-soft)",
-                    }}
-                  >
-                    {formatMoveLabel(node.ply, node.move_san)}
-                  </span>
-                  <span style={{ fontSize: "0.72rem", color: "var(--muted)" }}>
-                    {node.is_user_move ? "Your move" : "Opponent"}
-                  </span>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span
+                      className="mono"
+                      style={{
+                        fontWeight: node.is_user_move ? 700 : 500,
+                        fontSize: "0.84rem",
+                        color: node.is_user_move ? "var(--accent)" : "var(--text-soft)",
+                      }}
+                    >
+                      {formatMoveLabel(node.ply, node.move_san)}
+                    </span>
+                    <span style={{ fontSize: "0.72rem", color: "var(--muted)" }}>
+                      {node.is_user_move ? "Your move" : "Opponent"}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ padding: "3px 7px", fontSize: "0.71rem" }}
+                      onClick={() => handleStartEditNote(node)}
+                    >
+                      {node.theory_comment ? "Edit Note" : "+ Note"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ padding: "3px 7px", fontSize: "0.71rem" }}
+                      onClick={() => handleOpenAddMove(node.normalized_fen)}
+                    >
+                      + Reply
+                    </button>
+                    {node.is_due && (
+                      <button
+                        type="button"
+                        className="btn-ghost accent"
+                        style={{ padding: "3px 8px", fontSize: "0.71rem" }}
+                        onClick={() => onSelectDueNode?.(node.node_id)}
+                      >
+                        Drill →
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {node.is_due && (
-                  <button
-                    type="button"
-                    className="btn-ghost accent"
-                    style={{ padding: "3px 8px", fontSize: "0.72rem" }}
-                    onClick={() => onSelectDueNode?.(node.node_id)}
-                  >
-                    Drill Now →
-                  </button>
+                {node.theory_comment && !isEditing && (
+                  <div style={{ fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.4 }}>
+                    {node.theory_comment}
+                  </div>
+                )}
+
+                {isEditing && (
+                  <form onSubmit={(e) => handleSaveNote(e, node.node_id)} style={{ display: "grid", gap: "6px" }}>
+                    <textarea
+                      rows={2}
+                      className="textarea-input"
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      placeholder="Theory explanation or plan..."
+                      style={{ fontSize: "0.8rem" }}
+                    />
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button type="submit" className="btn-primary" disabled={savingNote} style={{ padding: "4px 10px", fontSize: "0.75rem" }}>
+                        {savingNote ? "Saving..." : "Save Note"}
+                      </button>
+                      <button type="button" className="btn-ghost" onClick={() => setEditingNodeId(null)} style={{ fontSize: "0.75rem" }}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {isAddingChild && (
+                  <form onSubmit={(e) => handleAddMove(e, node.normalized_fen)} style={{ display: "grid", gap: "6px", paddingTop: "4px" }}>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        className="text-input mono"
+                        value={newMoveInput}
+                        onChange={(e) => setNewMoveInput(e.target.value)}
+                        placeholder={`Reply after ${node.move_san} (SAN/UCI)`}
+                        style={{ flex: "1 1 140px", fontSize: "0.78rem" }}
+                      />
+                      <input
+                        type="text"
+                        className="text-input"
+                        value={newMoveNote}
+                        onChange={(e) => setNewMoveNote(e.target.value)}
+                        placeholder="Optional note"
+                        style={{ flex: "2 1 180px", fontSize: "0.78rem" }}
+                      />
+                    </div>
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button type="submit" className="btn-primary" disabled={addingMove} style={{ padding: "4px 10px", fontSize: "0.75rem" }}>
+                        {addingMove ? "Adding..." : "Add Reply"}
+                      </button>
+                      <button type="button" className="btn-ghost" onClick={() => setAddingParentFen(null)} style={{ fontSize: "0.75rem" }}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
                 )}
               </div>
-
-              {node.theory_comment && (
-                <div style={{ fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.4 }}>
-                  {node.theory_comment}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

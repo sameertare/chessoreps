@@ -1,0 +1,52 @@
+[Event "Sicilian Defense: Alapin Variation"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Opponent"]
+[Black "Repertoire"]
+[Result "*"]
+[Opening "Sicilian Defense: Alapin Variation"]
+[ECO "B22"]
+
+1. e4 c5 2. c3 d5 ( 2... d6 3. d4 cxd4 4. cxd4 Nf6 5. Nc3 Nc6 6. Bb5 Bd7 7. Nf3
+a6 8. Bxc6 Bxc6 9. d5 Bd7 10. O-O g6 11. h3 Bg7 12. Be3 b5 13. a3 Rc8 14. Rc1
+O-O 15. Qd2 Rxc3 16. Qxc3 Nxe4 17. Qb3 Nf6 18. Nd4 Qa8 19. Nc6 Re8 20. Rfe1 e6
+21. dxe6 Bxe6 22. Qd3 Bd5 23. Qc2 Nd7 24. f3 Ne5 25. Nxe5 dxe5 26. Qd2 Rd8 27.
+Red1 Rd7 28. Qc2 Be6 29. Qc8+ Qxc8 30. Rxc8+ Bf8 31. Rxd7 Bxd7 32. Rd8 Be6 33.
+Bh6 { 1-0 White wins. } ) ( 2... e6 3. d4 cxd4 4. cxd4 d5 5. e5 Bb4+ 6. Nc3 Bd7
+7. Nf3 h6 8. Be2 Ne7 9. O-O O-O 10. Bd3 Nbc6 11. Be3 Rc8 12. Rc1 Na5 13. h3
+Bxc3 14. bxc3 Nc4 15. Bxc4 Rxc4 16. Qb3 Qc7 17. Nd2 Rc6 18. c4 dxc4 19. Nxc4
+Nf5 20. Nb2 Nxe3 21. Qxe3 Rc8 22. Nd3 Qa5 23. Rcd1 Rd8 24. Rc1 Rdc8 { 1/2-1/2 }
+) ( 2... g6 3. d4 cxd4 4. cxd4 d5 5. e5 Nc6 6. Be3 Bg7 7. h3
+{ [%cal Gg1f3,Gc8g4,Gh3g4] } 7... e6 8. Nf3 Nge7 9. Nc3 O-O 10. Be2 Qb6 11. a3
+{ [%cal Gb6b2,Gc3a4] } 11... f6 12. exf6 Bxf6 13. Qd2 Nf5 14. Rd1 a6 15. O-O
+Qc7 16. Rc1 b5 17. Rfd1 Bb7 18. Bd3 Nfxd4 19. Nxd4 Nxd4 20. Nxd5
+{ [%cal Gc1c7,Gd5c7] } 20... Qd6 21. Nxf6+ Rxf6 22. Bb1 ( 22. Bxd4 $4
+{ Blunder. Bb1 was better } 22... Qxd4 23. Qe2 Qd5 24. f3 Qg5 25. Be4 Bxe4 26.
+Qxe4 Raf8 27. Kh1 e5 28. Qd5+ R6f7 { I stopped notating due to time trouble. }
+29. Rc7 { 1-0 White wins. } ) 22... e5 23. f4 Qe6 24. Rc7 Rd8 25. Rxb7 Nf3+ 26.
+gxf3 Rxd2 27. Rxd2 exf4 28. Be4 fxe3 29. Rd8+ Rf8 30. Bd5 Rxd8 31. Bxe6+ ) 3.
+e5 Nc6 4. d4 ( 4. f4 $6 { Inaccuracy. d4 was best. } 4... e6 5. Nf3 Nge7 6. Bb5
+a6 7. Bxc6+ Nxc6 8. d4 cxd4 9. cxd4 Bb4+ 10. Nc3 O-O 11. a3 Ba5 12. b4 Bb6 13.
+Na4 ( 13. h4 $6 { Inaccuracy. Na4 was best. } 13... f6 ( 13... h5 $2
+{ Mistake. f6 was best. } 14. Ng5 g6 15. Be3 ( 15. g4 $6
+{ Inaccuracy. Be3 was best. } 15... Bxd4 ( 15... hxg4 $6
+{ Inaccuracy. Bxd4 was best. } 16. h5 Bxd4 ( 16... Kg7 $2
+{ Mistake. Bxd4 was best. } 17. Qxg4 Ne7 $2 { Mistake. Rh8 was best. } ( 17...
+Rh8 18. Ra2 Bxd4 19. Nd1 Qg8 20. Rah2 Kf8 21. Be3 Bxe3 22. Nxe3 gxh5 23. Rxh5 )
+18. hxg6 Rh8 19. Rh7+ Rxh7 20. gxh7 Ng6 21. Ne2 Bd7 ( 21... Qc7 $2
+{ Mistake. Bd7 was best. } 22. h8=Q+ Kxh8 23. f5 exf5 24. Qh5+ Kg7 25. Qh7+ Kf8
+26. Ne6+ $4 { Blunder. e6 was best. } ( 26. e6 Bxe6 27. Nxe6+ fxe6 28. Bh6+ Ke8
+29. Qg8+ Kd7 30. Qxg6 Qd8 31. Kd2 Qg8 ) 26... Bxe6 27. Bh6+ Ke7 28. Bg5+ Kd7
+29. Rc1 Qb8 30. Qh2 Qh8 31. Qg3 Qh1+ 32. Kd2 Qe4 33. Qb3 Bxd4 34. Qa4+ b5 35.
+Qa5 Bxe5 36. Qb6 d4 37. Bd8 $2 { Checkmate is now unavoidable. Nxd4 was best. }
+( 37. Nxd4 Qxd4+ 38. Qxd4+ Bxd4 39. Rd1 Bb3 40. Rc1 Be5 41. Be3 Be6 42. Rd1 f4
+) 37... Qe3+ ( 37... Rxd8 $6 { Lost forced checkmate sequence. Qe3+ was best. }
+38. Qa7+ Ke8 39. Qc5 ( 39. Qxa6 $6
+{ Checkmate is now unavoidable. Qc5 was best. } 39... Qe3+ 40. Kd1 d3
+{ opponent resigned. } ) 39... d3 40. Qc6+ Kf8 41. Qxe4 fxe4 42. a4 dxe2+ 43.
+Kxe2 Bc4+ 44. Ke3 Bf4+ ) 38. Kd1 Bb3+ 39. Rc2 Bxc2+ 40. Kxc2 Qxe2+ 41. Kc1 Qf1+
+42. Kb2 d3+ 43. Qd4+ ) 22. Be3 Qe7 23. Qh5 Kh8 24. Kd2 a5 25. f5 exf5 26. Rg1
+Be6 27. Nf3 ) ) 16. Bb2 Be3 17. Bc1 ) ) ) 13... Bd7 14. Be3 Ne7 15. Nc5 Bxc5
+16. dxc5 Nf5 17. Bd4 a5 18. O-O Bb5 ) 4... Bf5 5. dxc5 Nxe5 6. Bb5+ Bd7 7. Qxd5
+Bxb5 8. Qxe5 f6 *

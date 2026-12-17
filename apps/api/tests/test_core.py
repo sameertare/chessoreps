@@ -1,15 +1,24 @@
 from datetime import datetime, timezone
+import json
 import math
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.coaching import generate_deterministic_coaching  # noqa: E402
+from app.analytics import compute_fsrs_analytics  # noqa: E402
+from app.coaching import (  # noqa: E402
+    active_llm_provider,
+    generate_deterministic_coaching,
+    maybe_enhance_with_llm,
+)
 from app.embeddings import compute_structure_embedding, format_pgvector  # noqa: E402
 from app.pgn_parser import (  # noqa: E402
     create_initial_card_state,
+    export_nodes_to_pgn,
     normalize_fen,
     parse_pgn_grouped,
     parse_pgn_to_edges,
@@ -159,6 +168,135 @@ class EmbeddingsAndCoachingTests(unittest.TestCase):
         self.assertIsNotNone(coaching["human_trap_analysis"])
         self.assertIn("45%", coaching["human_trap_analysis"])
         self.assertIn("c6", coaching["pawn_structure"])
+
+    def test_llm_provider_selection_and_gemini_openai_mocks(self) -> None:
+        base = generate_deterministic_coaching(
+            parent_fen="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -",
+            expected_move_uci="c7c6",
+            expected_move_san="c6",
+        )
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(active_llm_provider(), "neuro-symbolic")
+            self.assertEqual(
+                maybe_enhance_with_llm(base, "fen", "c6", "Caro-Kann", None)["source"],
+                "neuro-symbolic",
+            )
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-gem"}, clear=True):
+            self.assertEqual(active_llm_provider(), "gemini")
+            with patch(
+                "app.coaching._call_gemini",
+                return_value={
+                    "summary": "Gemini coaching summary.",
+                    "strategic_ideas": ["Control d5", "Develop Bf5"],
+                    "human_trap_analysis": None,
+                    "pawn_structure": "Solid c6 structure.",
+                },
+            ):
+                gem_out = maybe_enhance_with_llm(base, "fen", "c6", "Caro-Kann", None)
+                self.assertEqual(gem_out["source"], "gemini")
+                self.assertEqual(gem_out["summary"], "Gemini coaching summary.")
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-oa"}, clear=True):
+            self.assertEqual(active_llm_provider(), "openai")
+            with patch("app.coaching._call_openai", side_effect=RuntimeError("offline")):
+                fallback = maybe_enhance_with_llm(base, "fen", "c6", "Caro-Kann", None)
+                self.assertEqual(fallback["source"], "neuro-symbolic")
+
+
+class ExportAndAnalyticsTests(unittest.TestCase):
+    def test_export_nodes_to_pgn_round_trip(self) -> None:
+        _, edges = parse_pgn_to_edges(SAMPLE_PGN, "black")
+        nodes = [
+            {
+                "id": f"n-{i}",
+                "parent_normalized_fen": e.parent_normalized_fen,
+                "normalized_fen": e.normalized_fen,
+                "move_uci": e.move_uci,
+                "move_san": e.move_san,
+                "eco_code": e.eco_code,
+                "opening_name": e.opening_name,
+                "theory_comment": e.theory_comment,
+                "nags": e.nags,
+            }
+            for i, e in enumerate(edges)
+        ]
+        pgn_out = export_nodes_to_pgn("Caro-Kann Defense", "black", nodes)
+        self.assertIn('[Opening "Caro-Kann Defense"]', pgn_out)
+        self.assertIn('[ECO "B12"]', pgn_out)
+        _, reparsed = parse_pgn_to_edges(pgn_out, "black")
+        self.assertEqual(
+            {(e.normalized_fen, e.move_uci) for e in edges},
+            {(e.normalized_fen, e.move_uci) for e in reparsed},
+        )
+        re_c6 = next(e for e in reparsed if e.move_san == "c6")
+        self.assertEqual(re_c6.theory_comment, "Solid defense")
+
+    def test_compute_fsrs_analytics_summary_and_weakest_lines(self) -> None:
+        now = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            {
+                "node_id": "n1",
+                "repertoire_id": "r1",
+                "repertoire_title": "Caro-Kann",
+                "side": "black",
+                "move_san": "c6",
+                "opening_name": "Caro-Kann",
+                "eco_code": "B12",
+                "due_at": datetime(2026, 12, 17, 11, 0, tzinfo=timezone.utc),
+                "last_reviewed_at": datetime(2026, 12, 17, 10, 0, tzinfo=timezone.utc),
+                "card_state": {
+                    "state": 3,
+                    "stability": 0.4,
+                    "difficulty": 7.5,
+                    "last_review": "2026-12-17T10:00:00+00:00",
+                },
+            },
+            {
+                "node_id": "n2",
+                "repertoire_id": "r1",
+                "repertoire_title": "Caro-Kann",
+                "side": "black",
+                "move_san": "Bf5",
+                "opening_name": "Caro-Kann",
+                "eco_code": "B12",
+                "due_at": datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc),
+                "last_reviewed_at": datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc),
+                "card_state": {
+                    "state": 2,
+                    "stability": 12.0,
+                    "difficulty": 3.2,
+                    "last_review": "2026-12-16T10:00:00+00:00",
+                },
+            },
+            {
+                "node_id": "n3",
+                "repertoire_id": "r1",
+                "repertoire_title": "Caro-Kann",
+                "side": "black",
+                "move_san": "e6",
+                "opening_name": "Caro-Kann",
+                "eco_code": "B12",
+                "due_at": datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc),
+                "last_reviewed_at": None,
+                "card_state": {
+                    "state": 1,
+                    "stability": None,
+                    "difficulty": None,
+                    "last_review": None,
+                },
+            },
+        ]
+        result = compute_fsrs_analytics(rows, now=now)
+        s = result["summary"]
+        self.assertEqual(s["total_cards"], 3)
+        self.assertEqual(s["due_now"], 2)
+        self.assertEqual(s["reviewed_cards"], 2)
+        self.assertEqual(s["unseen_cards"], 1)
+        self.assertEqual(s["mastered_cards"], 1)
+        self.assertEqual(s["relearning_cards"], 1)
+        self.assertEqual(s["reviewed_today"], 1)
+        self.assertEqual(result["weakest_lines"][0]["move_san"], "c6")
 
 
 if __name__ == "__main__":

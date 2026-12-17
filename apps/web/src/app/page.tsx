@@ -4,6 +4,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import OpeningDrillBoard, { DrillCard } from "@/components/OpeningDrillBoard";
 import EngineAnalysisBar from "@/components/EngineAnalysisBar";
 import CoachingPanel from "@/components/CoachingPanel";
+import MaiaSparBoard from "@/components/MaiaSparBoard";
+import AnalyticsPanel from "@/components/AnalyticsPanel";
 import RepertoireTreePanel, {
   type RepertoireTreeNode,
 } from "@/components/RepertoireTreePanel";
@@ -30,10 +32,11 @@ export default function HomePage() {
   const [maiaElo, setMaiaElo] = useState<MaiaEloBucket>(1500);
   const [topHumanPrediction, setTopHumanPrediction] = useState<MaiaMovePrediction | null>(null);
   const [drillMode, setDrillMode] = useState<"line" | "due">("line");
-  const [viewTab, setViewTab] = useState<"drill" | "tree">("drill");
+  const [viewTab, setViewTab] = useState<"drill" | "spar" | "tree" | "analytics">("drill");
   const [treeNodes, setTreeNodes] = useState<RepertoireTreeNode[]>([]);
   const [loadingTree, setLoadingTree] = useState(false);
   const [lineReplyNote, setLineReplyNote] = useState<string | null>(null);
+  const [pendingSelectNodeId, setPendingSelectNodeId] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [side, setSide] = useState<"white" | "black">("black");
@@ -105,10 +108,19 @@ export default function HomePage() {
   }, [selectedRepId, drillMode, fetchDueCards]);
 
   useEffect(() => {
-    if (selectedRepId && viewTab === "tree") {
+    if (selectedRepId && (viewTab === "tree" || viewTab === "spar")) {
       fetchTree(selectedRepId);
     }
   }, [selectedRepId, viewTab, fetchTree]);
+
+  useEffect(() => {
+    if (!pendingSelectNodeId || dueCards.length === 0) return;
+    const idx = dueCards.findIndex((c) => c.node_id === pendingSelectNodeId);
+    if (idx > 0) {
+      setDueCards((prev) => [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)]);
+    }
+    setPendingSelectNodeId(null);
+  }, [pendingSelectNodeId, dueCards]);
 
   const handleImport = async (e: FormEvent) => {
     e.preventDefault();
@@ -220,6 +232,22 @@ export default function HomePage() {
     });
     setLineReplyNote(null);
     setViewTab("drill");
+  };
+
+  const handleDrillNodeFromAnalytics = (repertoireId: string, nodeId: string) => {
+    setLineReplyNote(null);
+    setPendingSelectNodeId(nodeId);
+    setSelectedRepId(repertoireId);
+    setViewTab("drill");
+  };
+
+  const handleTreeChanged = async () => {
+    if (!selectedRepId) return;
+    await Promise.all([
+      fetchTree(selectedRepId),
+      fetchDueCards(selectedRepId, drillMode),
+      fetchRepertoires(),
+    ]);
   };
 
   const handleAnalysisUpdate = useCallback(
@@ -478,68 +506,101 @@ export default function HomePage() {
         </aside>
 
         <section style={{ display: "grid", gap: "14px", alignContent: "start" }}>
-          {selectedRep && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "10px",
-              }}
-            >
-              <div className="segmented-control" style={{ width: "auto" }}>
-                <button
-                  type="button"
-                  className={`segmented-btn ${viewTab === "drill" ? "active" : ""}`}
-                  onClick={() => setViewTab("drill")}
-                  style={{ padding: "6px 14px" }}
-                >
-                  Drill Studio
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${viewTab === "tree" ? "active" : ""}`}
-                  onClick={() => setViewTab("tree")}
-                  style={{ padding: "6px 14px" }}
-                >
-                  Repertoire Lines
-                </button>
-              </div>
-
-              {viewTab === "drill" && (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Order:</span>
-                  <div className="segmented-control" style={{ width: "auto" }}>
-                    <button
-                      type="button"
-                      className={`segmented-btn ${drillMode === "line" ? "active" : ""}`}
-                      onClick={() => setDrillMode("line")}
-                      style={{ padding: "5px 11px", fontSize: "0.78rem" }}
-                    >
-                      Line Flow
-                    </button>
-                    <button
-                      type="button"
-                      className={`segmented-btn ${drillMode === "due" ? "active" : ""}`}
-                      onClick={() => setDrillMode("due")}
-                      style={{ padding: "5px 11px", fontSize: "0.78rem" }}
-                    >
-                      Due First
-                    </button>
-                  </div>
-                </div>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+            }}
+          >
+            <div className="segmented-control" style={{ width: "auto" }}>
+              <button
+                type="button"
+                className={`segmented-btn ${viewTab === "drill" ? "active" : ""}`}
+                onClick={() => setViewTab("drill")}
+                style={{ padding: "6px 12px" }}
+              >
+                Drill Studio
+              </button>
+              {selectedRep && (
+                <>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${viewTab === "spar" ? "active" : ""}`}
+                    onClick={() => setViewTab("spar")}
+                    style={{ padding: "6px 12px" }}
+                  >
+                    Spar vs Maia-2
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${viewTab === "tree" ? "active" : ""}`}
+                    onClick={() => setViewTab("tree")}
+                    style={{ padding: "6px 12px" }}
+                  >
+                    Repertoire Lines
+                  </button>
+                </>
               )}
+              <button
+                type="button"
+                className={`segmented-btn ${viewTab === "analytics" ? "active" : ""}`}
+                onClick={() => setViewTab("analytics")}
+                style={{ padding: "6px 12px" }}
+              >
+                Analytics
+              </button>
             </div>
-          )}
 
-          {viewTab === "tree" && selectedRep ? (
+            {selectedRep && viewTab === "drill" && (
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Order:</span>
+                <div className="segmented-control" style={{ width: "auto" }}>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${drillMode === "line" ? "active" : ""}`}
+                    onClick={() => setDrillMode("line")}
+                    style={{ padding: "5px 11px", fontSize: "0.78rem" }}
+                  >
+                    Line Flow
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${drillMode === "due" ? "active" : ""}`}
+                    onClick={() => setDrillMode("due")}
+                    style={{ padding: "5px 11px", fontSize: "0.78rem" }}
+                  >
+                    Due First
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {viewTab === "analytics" ? (
+            <AnalyticsPanel
+              selectedRepId={selectedRepId}
+              onDrillNode={handleDrillNodeFromAnalytics}
+            />
+          ) : viewTab === "spar" && selectedRep ? (
+            <MaiaSparBoard
+              repertoireId={selectedRep.id}
+              title={selectedRep.title}
+              side={selectedRep.side}
+              treeNodes={treeNodes}
+              loadingTree={loadingTree}
+            />
+          ) : viewTab === "tree" && selectedRep ? (
             <RepertoireTreePanel
+              repertoireId={selectedRep.id}
               title={selectedRep.title}
               side={selectedRep.side}
               nodes={treeNodes}
               loading={loadingTree}
               onSelectDueNode={handleSelectDueNodeFromTree}
+              onTreeChanged={handleTreeChanged}
             />
           ) : loadingDue ? (
             <div className="surface-card" style={{ color: "var(--muted)", padding: "28px" }}>

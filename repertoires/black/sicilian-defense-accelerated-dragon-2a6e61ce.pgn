@@ -1,0 +1,21 @@
+[Event "Sicilian Defense: Accelerated Dragon"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Opponent"]
+[Black "Repertoire"]
+[Result "*"]
+[Opening "Sicilian Defense: Accelerated Dragon"]
+[ECO "B32"]
+
+1. e4 c5 2. Nf3 { Maybe I should have chose d4. } 2... Nc6 3. d4 cxd4 4. Nxd4
+g6 5. Be3 Bg7 6. Nc3 Nf6 7. Nxc6 ( 7. f3 O-O 8. Qd2 d5 9. O-O-O ( 9. exd5
+{ This line is my weakness } 9... Nxd5 10. Nxd5 Qxd5 11. Nxc6 ( 11. O-O-O $2
+{ Instead of castling, I should have defended my a pawn } 11... Qxa2 12. Qc3
+Nxd4 13. Bxd4 Bh6+ 14. Be3 Bxe3+ 15. Qxe3 Qa1+ 16. Kd2 Qxb2 17. Qxe7 $2
+{ I should have tried Bd3 } 17... Bf5 18. Qe3 Qxc2+ 19. Ke1 Rfe8 20. Qe2 Rxe2+
+21. Bxe2 Re8 22. Rd2 Qc1+ 23. Rd1 Qe3 24. Rd2 Bd3 25. Kd1 Bxe2+ 26. Kc2 Rc8+
+27. Kb1 Qxd2 28. f4 Qb4+ 29. Ka1 Qa3+ 30. Kb1 Bd3# { 0-1 Black wins. } ) 11...
+Qxd2+ 12. Bxd2 bxc6 13. O-O-O Rb8 14. b3 Be6 15. Bd3 ) 9... dxe4 10. Nxc6
+{ This is the computer line but I don’t feel comfortable trading queens because it makes the game more positional. }
+) 7... bxc6 8. e5 Ng8 9. Bd4 Qa5 10. f4 *

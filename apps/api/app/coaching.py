@@ -174,19 +174,33 @@ def generate_deterministic_coaching(
     }
 
 
-def maybe_enhance_with_llm(
+def active_llm_provider() -> str:
+    """Return configured LLM provider ('gemini', 'openai', or 'neuro-symbolic')."""
+    preferred = os.getenv("CHESSOPREPS_COACH_PROVIDER", "auto").strip().lower()
+    has_gemini = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+    has_openai = bool(os.getenv("OPENAI_API_KEY"))
+
+    if preferred == "gemini" and has_gemini:
+        return "gemini"
+    if preferred == "openai" and has_openai:
+        return "openai"
+    if preferred in ("none", "off", "neuro-symbolic"):
+        return "neuro-symbolic"
+    if has_gemini:
+        return "gemini"
+    if has_openai:
+        return "openai"
+    return "neuro-symbolic"
+
+
+def _build_llm_prompt(
     base_coaching: dict[str, Any],
     parent_fen: str,
     expected_move_san: str,
     opening_name: str | None,
     human_move_san: str | None,
-) -> dict[str, Any]:
-    """Optionally polish coaching text with OpenAI if OPENAI_API_KEY is configured."""
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        return base_coaching
-
-    prompt = (
+) -> str:
+    return (
         f"You are a concise chess opening coach. Position FEN: {parent_fen}. "
         f"Opening: {opening_name or 'Unknown'}. Repertoire move: {expected_move_san}. "
         f"Common human alternative: {human_move_san or 'none'}. "
@@ -195,9 +209,57 @@ def maybe_enhance_with_llm(
         "human_trap_analysis (string or null), pawn_structure (string)."
     )
 
+
+def _merge_llm_json(
+    parsed: Any,
+    base_coaching: dict[str, Any],
+    source: str,
+) -> dict[str, Any] | None:
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("summary"), str):
+        return None
+    ideas = parsed.get("strategic_ideas")
+    return {
+        "summary": parsed["summary"].strip(),
+        "strategic_ideas": ideas if isinstance(ideas, list) and ideas else base_coaching["strategic_ideas"],
+        "human_trap_analysis": parsed.get("human_trap_analysis", base_coaching["human_trap_analysis"]),
+        "pawn_structure": parsed.get("pawn_structure") or base_coaching["pawn_structure"],
+        "source": source,
+    }
+
+
+def _call_gemini(prompt: str, api_key: str) -> dict[str, Any]:
+    model = os.getenv("CHESSOPREPS_GEMINI_MODEL", "gemini-3.5-flash-lite")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = json.dumps(
         {
-            "model": os.getenv("CHESSOPREPS_COACH_MODEL", "gpt-4o-mini"),
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.3,
+                "responseMimeType": "application/json",
+            },
+        }
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "x-goog-api-key": api_key,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    text = body["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(text)
+
+
+def _call_openai(prompt: str, api_key: str) -> dict[str, Any]:
+    model = os.getenv("CHESSOPREPS_COACH_MODEL", "gpt-4o-mini")
+    payload = json.dumps(
+        {
+            "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "response_format": {"type": "json_object"},
             "temperature": 0.3,
@@ -213,20 +275,36 @@ def maybe_enhance_with_llm(
         },
         method="POST",
     )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    content = body["choices"][0]["message"]["content"]
+    return json.loads(content)
 
+
+def maybe_enhance_with_llm(
+    base_coaching: dict[str, Any],
+    parent_fen: str,
+    expected_move_san: str,
+    opening_name: str | None,
+    human_move_san: str | None,
+) -> dict[str, Any]:
+    """Optionally polish coaching text with Gemini or OpenAI when an API key is configured."""
+    provider = active_llm_provider()
+    if provider == "neuro-symbolic":
+        return base_coaching
+
+    prompt = _build_llm_prompt(
+        base_coaching, parent_fen, expected_move_san, opening_name, human_move_san
+    )
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        content = body["choices"][0]["message"]["content"]
-        parsed = json.loads(content)
-        if isinstance(parsed, dict) and isinstance(parsed.get("summary"), str):
-            return {
-                "summary": parsed["summary"],
-                "strategic_ideas": parsed.get("strategic_ideas") or base_coaching["strategic_ideas"],
-                "human_trap_analysis": parsed.get("human_trap_analysis", base_coaching["human_trap_analysis"]),
-                "pawn_structure": parsed.get("pawn_structure") or base_coaching["pawn_structure"],
-                "source": "openai",
-            }
+        if provider == "gemini":
+            api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+            parsed = _call_gemini(prompt, api_key)
+            return _merge_llm_json(parsed, base_coaching, "gemini") or base_coaching
+        if provider == "openai":
+            api_key = os.getenv("OPENAI_API_KEY") or ""
+            parsed = _call_openai(prompt, api_key)
+            return _merge_llm_json(parsed, base_coaching, "openai") or base_coaching
     except Exception:
         return base_coaching
 

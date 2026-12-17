@@ -1,0 +1,27 @@
+[Event "Scotch Game: Scotch Gambit, Advance Variation"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Opponent"]
+[Black "Repertoire"]
+[Result "*"]
+[Opening "Scotch Game: Scotch Gambit, Advance Variation"]
+[ECO "C44"]
+
+1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Bc4 Nf6 5. e5 d5 6. Bb5 Nd7 7. O-O Be7 8. Bf4
+O-O 9. Nxd4 ( 9. c3 $6
+{ This is bad bc white chooses to be down a pawn for the rest of the game instead of regaining it back w/ Nxd4 }
+9... dxc3 10. Nxc3 Nb6 11. Qd2 $2 h6 12. Rad1 Be6 13. Bxc6
+{ This is a better version of Nd4. } ( 13. Nd4 $2 Nxd4 14. Qxd4 c5 ( 14... c6
+15. Be2 Re8 16. Rc1 Nd7 17. Rfd1 f6 18. Bh5 Rf8 19. Re1 fxe5 20. Bxe5 Bc5 21.
+Qd3 Bxf2+ 22. Kh1 Bxe1 23. Rxe1 Nxe5 24. Rxe5 Qf6 25. Re1 Bf5 26. Qg3 Be4 27.
+h3 Qf2 28. Nxe4 dxe4 29. Qc3 Rad8 30. Rxe4 Qd2 31. Qb3+ Qd5 32. Qxd5+ cxd5 33.
+Re7 d4 34. Re1 d3 35. Rd1 Rf2 36. Bg4 Rxb2 37. Kg1 d2 38. Kf2 Kf8 39. Bf3 b6
+40. a4 a6 41. Ke2 b5 42. axb5 Rxb5 43. Rxd2 Re5+ 44. Kd1 Rxd2+ 45. Kxd2 Rc5 46.
+Be4 a5 47. Bc2 Ke7 48. Kc1 Kf6 49. Kb2 Ke5 50. Bd1 Rd5 51. Bf3 Rd2+ 52. Kb3
+Rd3+ 53. Ka4 Rxf3 54. gxf3 Kf4 55. Kxa5 Kxf3 56. Kb4 Kg3 57. h4 Kxh4 58. Kc3 g5
+59. Kd2 Kg3 60. Ke2 Kg2 61. Ke1 h5 62. Ke2 h4 63. Ke3 h3 64. Ke4 h2 65. Kf5
+h1=Q 66. Kxg5 Qh3 67. Kf4 Qg3+ 68. Ke4 Kf2 69. Kf5 Kf3 70. Kf6 Qg4 71. Ke5 Qf4+
+72. Kd5 Ke3 73. Kc5 Qe5+ 74. Kc4 Qd4+ 75. Kb3 Kd3 76. Ka2 Kc2 77. Ka3 Qg4 78.
+Ka2 Qa4# ) 15. Qd2 d4 16. Ne2 Nd5 17. b3 Bf5 18. Bc4 Qd7 19. Ng3 Bh7 ) 13...
+bxc6 14. Nd4 ) 9... Nxd4 10. Qxd4 c6 11. Bd3 f6 *

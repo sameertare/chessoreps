@@ -1,0 +1,22 @@
+[Event "Italian Game: Two Knights Defense, Modern Bishop's Opening"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Opponent"]
+[Black "Repertoire"]
+[Result "*"]
+[Opening "Italian Game: Two Knights Defense, Modern Bishop's Opening"]
+[ECO "C55"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 Bc5 ( 4... d5
+{ I learned this line against the Guico Pianissimo. It’s a more aggressive line compared to Bc5. }
+5. exd5 Nxd5 6. O-O Bc5 7. Re1 Bg4 { [%cal Gg4d1] } 8. Bg5 Be7 9. Bxe7 Ndxe7 $2
+{ I realized that I lose a pawn after this. What I should have played was Ncxe7 }
+10. Bxf7+ Kf8 { I chose to play Kf8 so that I don’t activate his queen } 11. h3
+$6 { I think this is a mistake } 11... Bxf3 12. Qxf3 Nd4 { Only move is Qh5 }
+13. Qh5 g6 14. Qxe5 Kxf7 { [%cal Ge5h8,Gd8h8] } 15. Qf4+ Nef5
+{ Surprisingly, g4 doesn’t work bc of Qd6
+[%cal Gg2g4,Gd8d6] } 16. Na3 Qd6 17.
+Qd2 Nh4 { [%cal Gh4f3,Gg2f3,Gd4f3,Gf3g1,Gf3e1,Gf3d2] } 18. Re3 Rae8 19. Qd1
+Rxe3 20. fxe3 Qg3 $3 21. Qf1+ $4 Ndf3+ 22. Kh1 Qh2# { 0-1 Black wins. } ) 5.
+O-O O-O 6. Nc3 d6 *

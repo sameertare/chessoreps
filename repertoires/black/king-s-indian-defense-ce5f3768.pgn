@@ -1,0 +1,19 @@
+[Event "King's Indian Defense"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Opponent"]
+[Black "Repertoire"]
+[Result "*"]
+[Opening "King's Indian Defense"]
+[ECO "E61"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. Nf3 O-O 5. Bg5 d6 6. h3 Nbd7 7. e3 e5 8. Be2
+exd4 9. exd4 Re8 10. O-O Nf8 { [%cal Gf8e6,Ge6g5] } 11. d5 N8d7 12. Nh2 Nc5 13.
+Bf3 a5 14. Bg4 Bxg4 15. Nxg4 Ncd7 16. f4 c6 17. Qc2 Qb6+ 18. Kh1 Nxg4 19. hxg4
+Rac8 20. f5 Qd4 21. Rf4 Qe5 22. Re4 Qg3 23. Rae1 Rxe4 24. Rxe4 Be5 25. Kg1 Qh2+
+26. Kf2 Qg3+ 27. Kf1 gxf5 $4 { Blunder. h6 was better } ( 27... h6 28. Bxh6 Qh4
+29. Bd2 ( 29. Be3 Nf6 ) ( 29. Bf4 gxf5 ) 29... Nf6 30. Re2 Nxg4 31. Be3 Qh1+
+32. Bg1 Bd4 33. Re7 Qxg1+ 34. Ke2 Qxg2+ 35. Kd1 Qf1+ 36. Re1 ) 28. Rxe5 Qxe5
+29. gxf5 cxd5 30. Nxd5 Qxd5 31. b3 Ne5 32. Be7 Qd3+ 33. Qxd3 Nxd3 34. Bxd6 a4
+{ 0-1 Black wins. } *

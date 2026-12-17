@@ -257,3 +257,67 @@ def review_fsrs_card(
         review_datetime=review_time,
     )
     return updated_card.to_dict(), updated_card.due
+
+
+def export_nodes_to_pgn(
+    title: str,
+    side: str,
+    nodes: list[dict[str, Any]],
+) -> str:
+    """Reconstruct a multi-variation PGN string from repertoire_nodes edges."""
+    start_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+    children: dict[str, list[dict[str, Any]]] = {}
+    first_eco: str | None = None
+
+    for node in nodes:
+        if first_eco is None and node.get("eco_code"):
+            first_eco = str(node["eco_code"])
+        parent = node.get("parent_normalized_fen")
+        if parent:
+            children.setdefault(parent, []).append(node)
+
+    for bucket in children.values():
+        bucket.sort(key=lambda n: (str(n.get("move_san") or ""), str(n.get("move_uci") or "")))
+
+    game = chess.pgn.Game()
+    game.headers["Event"] = title
+    game.headers["Opening"] = title
+    if side == "white":
+        game.headers["White"] = "Repertoire"
+        game.headers["Black"] = "Opponent"
+    else:
+        game.headers["White"] = "Opponent"
+        game.headers["Black"] = "Repertoire"
+    if first_eco:
+        game.headers["ECO"] = first_eco
+    game.headers["Result"] = "*"
+
+    visited_edges: set[str] = set()
+    active_fens: set[str] = set()
+
+    def build_branch(pgn_node: chess.pgn.GameNode, fen: str) -> None:
+        if fen in active_fens:
+            return
+        active_fens.add(fen)
+        for edge in children.get(fen, []):
+            edge_id = str(edge.get("id") or f"{fen}:{edge['move_uci']}")
+            if edge_id in visited_edges:
+                continue
+            visited_edges.add(edge_id)
+            move = chess.Move.from_uci(edge["move_uci"])
+            child_pgn = pgn_node.add_variation(move)
+            comment = edge.get("theory_comment")
+            if comment:
+                if hasattr(child_pgn, "comments"):
+                    child_pgn.comments = [str(comment)]
+                else:
+                    child_pgn.comment = str(comment)
+            for nag in edge.get("nags") or []:
+                child_pgn.nags.add(int(nag))
+            build_branch(child_pgn, edge["normalized_fen"])
+        active_fens.remove(fen)
+
+    build_branch(game, start_fen)
+    exporter = chess.pgn.StringExporter(headers=True, variations=True, comments=True)
+    return game.accept(exporter)
+
