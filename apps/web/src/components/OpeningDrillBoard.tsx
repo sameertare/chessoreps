@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, Square } from "chess.js";
 import { Chessground } from "@lichess-org/chessground";
 import type { Api } from "@lichess-org/chessground/api";
@@ -25,6 +25,7 @@ export interface DrillCard {
 interface OpeningDrillBoardProps {
   card: DrillCard;
   onReview: (nodeId: string, rating: 1 | 2 | 3 | 4) => Promise<void>;
+  onSkip?: () => void;
   submitting?: boolean;
 }
 
@@ -53,12 +54,13 @@ function uciToKeys(uci: string): [Key, Key] {
 export default function OpeningDrillBoard({
   card,
   onReview,
+  onSkip,
   submitting = false,
 }: OpeningDrillBoardProps) {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
 
-  const [status, setStatus] = useState<"prompt" | "correct" | "incorrect">("prompt");
+  const [status, setStatus] = useState<"prompt" | "correct" | "incorrect" | "revealed">("prompt");
   const [playedSan, setPlayedSan] = useState<string | null>(null);
 
   const initialFen = useMemo(
@@ -152,6 +154,29 @@ export default function OpeningDrillBoard({
     ]);
   };
 
+  const handleRevealMove = () => {
+    if (!cgRef.current) return;
+    const chess = new Chess(initialFen);
+    const [expectedOrig, expectedDest] = uciToKeys(card.move_uci);
+    const promo = card.move_uci.length > 4 ? card.move_uci[4] : undefined;
+    const moveObj = chess.move({
+      from: expectedOrig as Square,
+      to: expectedDest as Square,
+      promotion: promo,
+    });
+    if (!moveObj) return;
+
+    setPlayedSan(moveObj.san);
+    setStatus("revealed");
+    cgRef.current.set({
+      fen: chess.fen(),
+      movable: { color: undefined, dests: new Map() },
+    });
+    cgRef.current.setAutoShapes([
+      { orig: expectedOrig, dest: expectedDest, brush: "green" },
+    ]);
+  };
+
   const handleRetry = () => {
     if (!cgRef.current) return;
     const chess = new Chess(initialFen);
@@ -168,6 +193,25 @@ export default function OpeningDrillBoard({
     });
     cgRef.current.setAutoShapes([]);
   };
+
+  const handleQuickNext = useCallback(() => {
+    if (submitting || status === "prompt") return;
+    const defaultRating: 1 | 3 = status === "correct" ? 3 : 1;
+    void onReview(card.node_id, defaultRating);
+  }, [card.node_id, onReview, status, submitting]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (status === "prompt" || submitting) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "Enter" || e.key === "ArrowRight") {
+        e.preventDefault();
+        handleQuickNext();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleQuickNext, status, submitting]);
 
   return (
     <div style={{ display: "grid", gap: "16px", maxWidth: "520px" }}>
@@ -204,34 +248,91 @@ export default function OpeningDrillBoard({
           borderRadius: "8px",
           background: "var(--panel)",
           border: "1px solid var(--border)",
+          display: "grid",
+          gap: "10px",
         }}
       >
         {status === "prompt" && (
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
             <span>Find the repertoire move on the board.</span>
-            <button
-              type="button"
-              onClick={handleShowHint}
-              style={{
-                padding: "6px 10px",
-                borderRadius: "6px",
-                border: "1px solid var(--border)",
-                background: "transparent",
-                color: "var(--accent)",
-              }}
-            >
-              Show Hint
-            </button>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <button
+                type="button"
+                onClick={handleShowHint}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--border)",
+                  background: "transparent",
+                  color: "var(--accent)",
+                }}
+              >
+                Hint
+              </button>
+              <button
+                type="button"
+                onClick={handleRevealMove}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--good)",
+                  background: "transparent",
+                  color: "var(--good)",
+                }}
+              >
+                Play Move
+              </button>
+              {onSkip && (
+                <button
+                  type="button"
+                  onClick={onSkip}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    background: "transparent",
+                    color: "var(--text)",
+                  }}
+                >
+                  Skip →
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        {status === "correct" && (
-          <div>
-            <strong style={{ color: "var(--good)" }}>
-              Correct! {card.move_san}
-            </strong>
+        {(status === "correct" || status === "revealed") && (
+          <div style={{ display: "grid", gap: "8px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ color: "var(--good)" }}>
+                {status === "correct" ? `Correct! ${card.move_san}` : `Repertoire move: ${card.move_san}`}
+              </strong>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleQuickNext}
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "6px",
+                  border: "none",
+                  background: "var(--accent)",
+                  color: "#0f172a",
+                  fontWeight: 700,
+                }}
+              >
+                Next Move →
+              </button>
+            </div>
             {card.theory_comment && (
-              <p style={{ margin: "8px 0 0", color: "var(--muted)", lineHeight: 1.45 }}>
+              <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.45 }}>
                 {card.theory_comment}
               </p>
             )}
@@ -239,28 +340,52 @@ export default function OpeningDrillBoard({
         )}
 
         {status === "incorrect" && (
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "grid", gap: "8px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "8px",
+              }}
+            >
               <span>
                 <strong style={{ color: "var(--bad)" }}>Played {playedSan}.</strong>{" "}
                 Expected <strong style={{ color: "var(--good)" }}>{card.move_san}</strong>
               </span>
-              <button
-                type="button"
-                onClick={handleRetry}
-                style={{
-                  padding: "4px 10px",
-                  borderRadius: "6px",
-                  border: "1px solid var(--border)",
-                  background: "transparent",
-                  color: "var(--text)",
-                }}
-              >
-                Retry
-              </button>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    background: "transparent",
+                    color: "var(--text)",
+                  }}
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleQuickNext}
+                  style={{
+                    padding: "5px 12px",
+                    borderRadius: "6px",
+                    border: "none",
+                    background: "var(--accent)",
+                    color: "#0f172a",
+                    fontWeight: 700,
+                  }}
+                >
+                  Next Move →
+                </button>
+              </div>
             </div>
             {card.theory_comment && (
-              <p style={{ margin: "8px 0 0", color: "var(--muted)", lineHeight: 1.45 }}>
+              <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.45 }}>
                 {card.theory_comment}
               </p>
             )}

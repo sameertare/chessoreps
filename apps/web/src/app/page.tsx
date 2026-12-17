@@ -377,6 +377,11 @@ export default function HomePage() {
               <OpeningDrillBoard
                 card={currentCard}
                 onReview={handleReview}
+                onSkip={() =>
+                  setDueCards((prev) =>
+                    prev.length > 1 ? [...prev.slice(1), prev[0]] : prev
+                  )
+                }
                 submitting={submittingReview}
               />
               <EngineAnalysisBar
