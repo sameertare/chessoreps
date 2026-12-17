@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import OpeningDrillBoard, { DrillCard } from "@/components/OpeningDrillBoard";
+import EngineAnalysisBar from "@/components/EngineAnalysisBar";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -377,6 +378,11 @@ export default function HomePage() {
                 card={currentCard}
                 onReview={handleReview}
                 submitting={submittingReview}
+              />
+              <EngineAnalysisBar
+                fen={currentCard.parent_normalized_fen}
+                expectedMoveUci={currentCard.move_uci}
+                expectedMoveSan={currentCard.move_san}
               />
             </div>
           ) : (
