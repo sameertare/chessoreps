@@ -174,6 +174,88 @@ def generate_deterministic_coaching(
     }
 
 
+def generate_game_move_coaching(
+    fen_before: str,
+    played_move_uci: str,
+    played_move_san: str,
+    best_move_uci: str | None = None,
+    best_move_san: str | None = None,
+    classification: str = "good",
+    win_loss: float = 0.0,
+    opening_name: str | None = None,
+    human_move_uci: str | None = None,
+    human_move_san: str | None = None,
+    human_probability: float | None = None,
+    maia_elo: int | None = None,
+    stockfish_eval_cp: int | None = None,
+    stockfish_pv_san: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build structured coaching comparing a played game move against Stockfish & Maia-2."""
+    board = chess.Board(_to_full_fen(fen_before))
+    played_info = _analyze_single_move(board, played_move_uci)
+    pawn_structure = describe_pawn_structure(board)
+    eval_text = _format_cp(stockfish_eval_cp)
+
+    best_info = None
+    if best_move_uci and best_move_uci != played_move_uci:
+        try:
+            best_info = _analyze_single_move(board, best_move_uci)
+        except ValueError:
+            best_info = None
+
+    best_label = best_move_san or (best_info["san"] if best_info else None)
+    summary_parts = [f"{played_move_san} is rated '{classification}'"]
+    if win_loss >= 2.0:
+        summary_parts.append(f"(costing ~{win_loss:.1f}% win probability).")
+    else:
+        summary_parts.append("and maintains the evaluation.")
+
+    if best_info and best_label:
+        summary_parts.append(
+            f"Stockfish prefers {best_label}: {best_info['facts'][0]}"
+        )
+    else:
+        summary_parts.append(played_info["facts"][0])
+
+    if eval_text is not None:
+        summary_parts.append(f"Resulting eval: {eval_text} (White perspective).")
+
+    ideas = [f"Played {played_move_san}: {played_info['facts'][0]}"]
+    if best_info and best_label:
+        ideas.append(f"Engine choice {best_label}: {best_info['facts'][0]}")
+    if stockfish_pv_san:
+        ideas.append(f"Best engine continuation: {' '.join(stockfish_pv_san[:6])}.")
+    if opening_name:
+        ideas.append(f"Opening context: {opening_name}.")
+
+    trap_analysis: str | None = None
+    if human_move_uci:
+        try:
+            human_info = _analyze_single_move(board, human_move_uci)
+            h_san = human_move_san or human_info["san"]
+            pct_str = f" (~{round(human_probability * 100)}%)" if human_probability is not None else ""
+            elo_str = f" at {maia_elo} Elo" if maia_elo else ""
+            if human_move_uci == played_move_uci and classification in ("inaccuracy", "mistake", "blunder"):
+                trap_analysis = (
+                    f"Natural human trap: Maia-2{elo_str} predicts {h_san}{pct_str} is the top human choice, "
+                    f"making this an easy mistake to fall into."
+                )
+            elif human_move_uci != played_move_uci:
+                trap_analysis = (
+                    f"Maia-2{elo_str} expected {h_san}{pct_str} most often here. {human_info['facts'][0]}"
+                )
+        except ValueError:
+            trap_analysis = None
+
+    return {
+        "summary": " ".join(summary_parts),
+        "strategic_ideas": ideas[:4],
+        "human_trap_analysis": trap_analysis,
+        "pawn_structure": pawn_structure,
+        "source": "neuro-symbolic",
+    }
+
+
 def active_llm_provider() -> str:
     """Return configured LLM provider ('gemini', 'openai', or 'neuro-symbolic')."""
     preferred = os.getenv("CHESSOPREPS_COACH_PROVIDER", "auto").strip().lower()

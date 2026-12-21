@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
 import type { MaiaEloBucket } from "@/lib/chessTensor";
 import type { MaiaMovePrediction, StockfishEval } from "@/lib/engines";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 interface CoachingPayload {
   summary: string;
@@ -73,7 +72,7 @@ export default function CoachingPanel({
       const evalCp =
         whiteEval && whiteEval.scoreType === "cp" ? whiteEval.scoreValue : null;
 
-      const res = await fetch(`${API_BASE}/api/coaching/explain`, {
+      const res = await apiFetch("/api/coaching/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -114,7 +113,7 @@ export default function CoachingPanel({
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <strong style={{ fontSize: "0.9rem" }}>AI Coach &amp; Structure Search</strong>
           <span className="badge" style={{ fontSize: "0.7rem" }}>
-            pgvector
+            Maia-2 Neural · pgvector
           </span>
           {data?.coaching.source && (
             <span className="badge due" style={{ fontSize: "0.68rem" }}>
@@ -209,7 +208,7 @@ export default function CoachingPanel({
           {data.similar_positions.length > 0 && (
             <div style={{ display: "grid", gap: "6px" }}>
               <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                Similar Structures (pgvector)
+                Similar Structures (Maia-2 Neural · pgvector)
               </div>
               <div style={{ display: "grid", gap: "6px" }}>
                 {data.similar_positions.map((pos) => (

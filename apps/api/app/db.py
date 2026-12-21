@@ -17,13 +17,19 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql://chessopreps:chessopreps@localhost:5432/chessopreps",
 )
+_POOL_MIN_SIZE = max(1, int(os.getenv("DB_POOL_MIN_SIZE", "1")))
+_POOL_MAX_SIZE = max(_POOL_MIN_SIZE, int(os.getenv("DB_POOL_MAX_SIZE", "10")))
 
 pool = AsyncConnectionPool(
     conninfo=DATABASE_URL,
-    min_size=1,
-    max_size=10,
+    min_size=_POOL_MIN_SIZE,
+    max_size=_POOL_MAX_SIZE,
     open=False,
-    kwargs={"row_factory": dict_row},
+    kwargs={
+        "row_factory": dict_row,
+        # Disable server-side prepared statements for Supabase/Neon PgBouncer poolers
+        "prepare_threshold": None,
+    },
 )
 
 

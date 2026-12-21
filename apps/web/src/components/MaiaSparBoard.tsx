@@ -20,12 +20,22 @@ import {
 } from "@/lib/engines";
 import type { RepertoireTreeNode } from "@/components/RepertoireTreePanel";
 
+export interface CustomSparPosition {
+  id: number;
+  fen: string;
+  orientation: "white" | "black";
+  title: string;
+  detail?: string;
+}
+
 interface MaiaSparBoardProps {
   repertoireId: string;
   title: string;
   side: "white" | "black";
   treeNodes: RepertoireTreeNode[];
   loadingTree: boolean;
+  customPosition?: CustomSparPosition | null;
+  onClearCustomPosition?: () => void;
 }
 
 interface SparMoveEntry {
@@ -77,10 +87,13 @@ function pickMaiaMove(
 export default function MaiaSparBoard({
   repertoireId,
   title,
-  side,
+  side: propSide,
   treeNodes,
   loadingTree,
+  customPosition = null,
+  onClearCustomPosition,
 }: MaiaSparBoardProps) {
+  const side = customPosition ? customPosition.orientation : propSide;
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
   const chessRef = useRef<Chess>(new Chess());
@@ -321,34 +334,38 @@ export default function MaiaSparBoard({
   }, [edgesByParent, elo, replyStyle, syncBoard, userTurnCode]);
 
   const resetGame = useCallback(() => {
-    const fresh = new Chess();
+    const fresh = new Chess(customPosition?.fen || undefined);
     chessRef.current = fresh;
     pendingMaiaFenRef.current = null;
     setHistory([]);
     setRawSfEval(null);
     setBanner({
       kind: "info",
-      text:
-        side === "white"
+      text: customPosition
+        ? `Sparring position reset — play your move as ${side === "white" ? "White" : "Black"}.`
+        : side === "white"
           ? "New sparring game — play your opening move as White."
           : "New sparring game — Maia-2 is thinking as White...",
+      detail: customPosition?.detail ?? null,
     });
     syncBoard();
-  }, [side, syncBoard]);
+  }, [customPosition, side, syncBoard]);
 
   useEffect(() => {
     if (!boardRef.current) return;
-    const chess = new Chess();
+    const chess = new Chess(customPosition?.fen || undefined);
     chessRef.current = chess;
+    const turn = chess.turn();
+    const isUsersTurn = turn === (side === "white" ? "w" : "b");
 
     const cg = Chessground(boardRef.current, {
       fen: chess.fen(),
       orientation: side,
-      turnColor: "white",
+      turnColor: turn === "w" ? "white" : "black",
       movable: {
         free: false,
-        color: side === "white" ? "white" : undefined,
-        dests: side === "white" ? computeDests(chess) : new Map(),
+        color: isUsersTurn ? side : undefined,
+        dests: isUsersTurn ? computeDests(chess) : new Map(),
         showDests: true,
       },
       drawable: {
@@ -363,12 +380,19 @@ export default function MaiaSparBoard({
     cgRef.current = cg;
     setHistory([]);
     setFen(chess.fen());
+    if (customPosition) {
+      setBanner({
+        kind: "info",
+        text: `Training Position: ${customPosition.title}`,
+        detail: customPosition.detail ?? null,
+      });
+    }
 
     return () => {
       cg.destroy();
       cgRef.current = null;
     };
-  }, [repertoireId, side]);
+  }, [customPosition, repertoireId, side]);
 
   // Trigger Maia-2 whenever it's the opponent's turn
   useEffect(() => {
@@ -461,10 +485,13 @@ export default function MaiaSparBoard({
           }}
         >
           <div>
-            <strong style={{ fontSize: "0.95rem" }}>Spar vs. Maia-2 — {title}</strong>
+            <strong style={{ fontSize: "0.95rem" }}>
+              Spar vs. Maia-2 — {customPosition ? customPosition.title : title}
+            </strong>
             <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginTop: "2px" }}>
-              Play from move 1 ({side === "white" ? "White" : "Black"}) with live repertoire deviation detection
-              {loadingTree ? " · loading book..." : ` · ${treeNodes.length} book moves`}
+              {customPosition
+                ? `Sparring from critical game position (${side === "white" ? "White" : "Black"})`
+                : `Play from move 1 (${side === "white" ? "White" : "Black"}) with live repertoire deviation detection${loadingTree ? " · loading book..." : ` · ${treeNodes.length} book moves`}`}
             </div>
           </div>
 
@@ -541,8 +568,13 @@ export default function MaiaSparBoard({
             Undo Move
           </button>
           <button type="button" className="btn-primary" onClick={resetGame} style={{ padding: "7px 14px" }}>
-            New Game
+            {customPosition ? "Reset Position" : "New Game"}
           </button>
+          {customPosition && onClearCustomPosition && (
+            <button type="button" className="btn-ghost" onClick={onClearCustomPosition}>
+              Exit Training Position
+            </button>
+          )}
         </div>
 
         {history.length > 0 && (

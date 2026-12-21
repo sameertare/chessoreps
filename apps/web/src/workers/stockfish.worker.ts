@@ -8,10 +8,13 @@ interface AnalyzeMsg {
 
 let engineWorker: Worker | null = null;
 let ready = false;
+let isSearching = false;
+let ignoreNextBestmove = 0;
 let currentDepth = 0;
 let currentScoreType: "cp" | "mate" = "cp";
 let currentScoreValue = 0;
 let currentPv: string[] = [];
+let hasScoreForCurrentSearch = false;
 
 function parseUciInfo(line: string): void {
   const depthMatch = line.match(/\bdepth (\d+)/);
@@ -23,9 +26,11 @@ function parseUciInfo(line: string): void {
   if (cpMatch) {
     currentScoreType = "cp";
     currentScoreValue = Number(cpMatch[1]);
+    hasScoreForCurrentSearch = true;
   } else if (mateMatch) {
     currentScoreType = "mate";
     currentScoreValue = Number(mateMatch[1]);
+    hasScoreForCurrentSearch = true;
   }
   if (pvMatch) {
     currentPv = pvMatch[1].trim().split(/\s+/).slice(0, 6);
@@ -57,6 +62,7 @@ async function initStockfish(): Promise<void> {
         return;
       }
       if (line.startsWith("info ") && line.includes("score ")) {
+        if (ignoreNextBestmove > 0) return;
         parseUciInfo(line);
         self.postMessage({
           type: "eval",
@@ -67,12 +73,18 @@ async function initStockfish(): Promise<void> {
           pv: currentPv,
         });
       } else if (line.startsWith("bestmove ")) {
+        if (ignoreNextBestmove > 0) {
+          ignoreNextBestmove -= 1;
+          isSearching = false;
+          return;
+        }
+        isSearching = false;
         const bestMoveUci = line.split(/\s+/)[1] ?? null;
         self.postMessage({
           type: "bestmove",
           depth: currentDepth,
-          scoreType: currentScoreType,
-          scoreValue: currentScoreValue,
+          scoreType: hasScoreForCurrentSearch ? currentScoreType : "cp",
+          scoreValue: hasScoreForCurrentSearch ? currentScoreValue : 0,
           bestMoveUci,
           pv: currentPv,
         });
@@ -104,13 +116,23 @@ self.onmessage = async (event: MessageEvent<AnalyzeMsg>) => {
     return;
   }
   if (msg.type === "stop" && engineWorker) {
-    engineWorker.postMessage("stop");
+    if (isSearching) {
+      ignoreNextBestmove += 1;
+      engineWorker.postMessage("stop");
+    }
     return;
   }
   if (msg.type === "analyze" && msg.fen && engineWorker && ready) {
+    if (isSearching) {
+      ignoreNextBestmove += 1;
+      engineWorker.postMessage("stop");
+    }
     currentDepth = 0;
+    currentScoreType = "cp";
+    currentScoreValue = 0;
     currentPv = [];
-    engineWorker.postMessage("stop");
+    hasScoreForCurrentSearch = false;
+    isSearching = true;
     engineWorker.postMessage(`position fen ${msg.fen}`);
     engineWorker.postMessage(`go depth ${msg.depth ?? 14}`);
   }

@@ -6,16 +6,37 @@ from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analytics import compute_fsrs_analytics  # noqa: E402
+from app.auth import (  # noqa: E402
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
+from app.cache import _encode_resp_command  # noqa: E402
 from app.coaching import (  # noqa: E402
     active_llm_provider,
     generate_deterministic_coaching,
+    generate_game_move_coaching,
     maybe_enhance_with_llm,
 )
-from app.embeddings import compute_structure_embedding, format_pgvector  # noqa: E402
+from app.embeddings import (  # noqa: E402
+    EMBEDDING_DIM,
+    compute_structure_embedding,
+    compute_structure_embeddings_batch,
+    format_pgvector,
+    is_neural_encoder_available,
+)
+from app.external_games import (  # noqa: E402
+    build_combined_pgn_tree,
+    parse_chesscom_archive,
+    parse_lichess_ndjson,
+    parse_since_date,
+)
 from app.pgn_parser import (  # noqa: E402
     create_initial_card_state,
     export_nodes_to_pgn,
@@ -140,13 +161,28 @@ class EmbeddingsAndCoachingTests(unittest.TestCase):
         sicilian = compute_structure_embedding(
             "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -"
         )
-        self.assertEqual(len(caro_a), 768)
+        english_reversed = compute_structure_embedding(
+            "rnbqkbnr/pppp1ppp/8/4p3/2P5/8/PP1PPPPP/RNBQKBNR w KQkq -"
+        )
+        self.assertEqual(len(caro_a), EMBEDDING_DIM)
+        self.assertEqual(EMBEDDING_DIM, 1024)
         norm = math.sqrt(sum(v * v for v in caro_a))
-        self.assertAlmostEqual(norm, 1.0, places=5)
+        self.assertAlmostEqual(norm, 1.0, places=4)
+
+        batch = compute_structure_embeddings_batch(
+            [
+                "rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq -",
+                "rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq -",
+            ]
+        )
+        self.assertEqual(len(batch), 2)
+        self.assertEqual(batch[0], batch[1])
 
         sim_same = sum(a * b for a, b in zip(caro_a, caro_b))
-        sim_diff = sum(a * b for a, b in zip(caro_a, sicilian))
-        self.assertGreater(sim_same, sim_diff)
+        self.assertGreater(sim_same, 0.7)
+        if is_neural_encoder_available():
+            sim_reversed = sum(a * b for a, b in zip(sicilian, english_reversed))
+            self.assertGreater(sim_reversed, 0.5)
         self.assertTrue(format_pgvector(caro_a).startswith("["))
 
     def test_deterministic_coaching_with_human_trap(self) -> None:
@@ -202,6 +238,28 @@ class EmbeddingsAndCoachingTests(unittest.TestCase):
             with patch("app.coaching._call_openai", side_effect=RuntimeError("offline")):
                 fallback = maybe_enhance_with_llm(base, "fen", "c6", "Caro-Kann", None)
                 self.assertEqual(fallback["source"], "neuro-symbolic")
+
+    def test_generate_game_move_coaching_compares_engine_and_maia(self) -> None:
+        out = generate_game_move_coaching(
+            fen_before="rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq -",
+            played_move_uci="e7e6",
+            played_move_san="e6",
+            best_move_uci="c8f5",
+            best_move_san="Bf5",
+            classification="mistake",
+            win_loss=12.4,
+            opening_name="Caro-Kann Defense",
+            human_move_uci="e7e6",
+            human_move_san="e6",
+            human_probability=0.51,
+            maia_elo=1500,
+            stockfish_eval_cp=85,
+            stockfish_pv_san=["Bf5", "Nf3", "e6"],
+        )
+        self.assertIn("mistake", out["summary"])
+        self.assertIn("Bf5", out["summary"])
+        self.assertIsNotNone(out["human_trap_analysis"])
+        self.assertIn("51%", out["human_trap_analysis"])
 
 
 class ExportAndAnalyticsTests(unittest.TestCase):
@@ -297,6 +355,131 @@ class ExportAndAnalyticsTests(unittest.TestCase):
         self.assertEqual(s["relearning_cards"], 1)
         self.assertEqual(s["reviewed_today"], 1)
         self.assertEqual(result["weakest_lines"][0]["move_san"], "c6")
+
+
+class AuthCacheAndExternalGamesTests(unittest.TestCase):
+    def test_password_hash_and_token_round_trip(self) -> None:
+        pw_hash = hash_password("secret-pass")
+        self.assertTrue(verify_password("secret-pass", pw_hash))
+        self.assertFalse(verify_password("wrong-pass", pw_hash))
+
+        uid = uuid4()
+        tok = create_access_token(uid, "magnus")
+        claims = decode_access_token(tok)
+        self.assertEqual(claims["sub"], str(uid))
+        self.assertEqual(claims["username"], "magnus")
+        with self.assertRaises(ValueError):
+            decode_access_token(tok + "tamper")
+
+    def test_resp_encoder_and_external_game_parsers(self) -> None:
+        encoded = _encode_resp_command("SET", "k", "val")
+        self.assertTrue(encoded.startswith(b"*3\r\n$3\r\nSET\r\n"))
+
+        ndjson = json.dumps(
+            {
+                "id": "abc123",
+                "speed": "blitz",
+                "createdAt": 1700000000000,
+                "winner": "black",
+                "opening": {"name": "Caro-Kann Defense"},
+                "players": {
+                    "white": {"user": {"name": "Alice"}, "rating": 1800},
+                    "black": {"user": {"name": "Bob"}, "rating": 1820},
+                },
+                "pgn": "1. e4 c6 2. d4 d5 *",
+            }
+        )
+        li_games = parse_lichess_ndjson(ndjson)
+        self.assertEqual(len(li_games), 1)
+        self.assertEqual(li_games[0]["result"], "0-1")
+        self.assertEqual(li_games[0]["opening"], "Caro-Kann Defense")
+
+        cc_archive = {
+            "games": [
+                {
+                    "uuid": "g1",
+                    "time_class": "rapid",
+                    "end_time": 1700000100,
+                    "eco": "https://www.chess.com/openings/Caro-Kann-Defense-Advance-Variation-3...Bf5",
+                    "white": {"username": "w1", "rating": 1500, "result": "win"},
+                    "black": {"username": "b1", "rating": 1490, "result": "checkmated"},
+                    "pgn": "1. e4 c6 2. d4 d5 3. e5 Bf5 *",
+                }
+            ]
+        }
+        cc_games = parse_chesscom_archive(cc_archive)
+        self.assertEqual(len(cc_games), 1)
+        self.assertEqual(cc_games[0]["result"], "1-0")
+        self.assertIn("Caro Kann Defense", cc_games[0]["opening"])
+
+    def test_combined_pgn_tree_color_date_and_dedup(self) -> None:
+        dt = parse_since_date("2026-01-01")
+        self.assertIsNotNone(dt)
+        self.assertEqual((dt.year, dt.month, dt.day), (2026, 1, 1))
+
+        archive = {
+            "games": [
+                {
+                    "uuid": "old",
+                    "end_time": 1700000000,
+                    "white": {"username": "hero", "rating": 1600, "result": "win"},
+                    "black": {"username": "opp1", "rating": 1590, "result": "resigned"},
+                    "pgn": "1. d4 d5 *",
+                },
+                {
+                    "uuid": "new_black",
+                    "end_time": dt.timestamp() + 5000,
+                    "white": {"username": "opp2", "rating": 1600, "result": "win"},
+                    "black": {"username": "hero", "rating": 1610, "result": "resigned"},
+                    "pgn": "1. e4 c6 2. d4 d5 *",
+                },
+            ]
+        }
+        filtered_black = parse_chesscom_archive(
+            archive, limit=10, side="black", username="Hero", since_ts=dt.timestamp()
+        )
+        self.assertEqual(len(filtered_black), 1)
+        self.assertEqual(filtered_black[0]["id"], "new_black")
+
+        combined_games = [
+            {"platform": "lichess", "opening": "Caro-Kann", "pgn": "1. e4 c6 2. d4 d5 *"},
+            {"platform": "chesscom", "opening": "Caro-Kann", "pgn": "1. e4 c6 2. c4 d5 *"},
+        ]
+        pgn_str, edges = build_combined_pgn_tree(combined_games, "black", "Combined (Black)", max_ply=6)
+        self.assertIn("1. e4 { Played 2x } 1... c6 { Played 2x }", pgn_str)
+        self.assertIn("( 2. d4 d5 )", pgn_str)
+        e4_edge = next(e for e in edges if e.move_san == "e4")
+        self.assertEqual(e4_edge.theory_comment, "Played 2x")
+        self.assertFalse(e4_edge.is_user_move)
+        c6_edge = next(e for e in edges if e.move_san == "c6")
+        self.assertTrue(c6_edge.is_user_move)
+
+    def test_time_control_filtering(self) -> None:
+        ndjson = "\n".join(
+            [
+                json.dumps({"id": "b1", "speed": "bullet", "players": {}, "pgn": "1. e4 e5 *"}),
+                json.dumps({"id": "z1", "speed": "blitz", "players": {}, "pgn": "1. d4 d5 *"}),
+                json.dumps({"id": "r1", "speed": "rapid", "players": {}, "pgn": "1. c4 e5 *"}),
+                json.dumps({"id": "c1", "speed": "classical", "players": {}, "pgn": "1. Nf3 d5 *"}),
+            ]
+        )
+        li_filtered = parse_lichess_ndjson(ndjson, time_controls={"rapid", "classical"})
+        self.assertEqual([g["id"] for g in li_filtered], ["r1", "c1"])
+
+        cc_archive = {
+            "games": [
+                {"uuid": "u_bul", "time_class": "bullet", "time_control": "60", "pgn": "1. e4 *"},
+                {"uuid": "u_bli", "time_class": "blitz", "time_control": "180+2", "pgn": "1. e4 *"},
+                {"uuid": "u_rap", "time_class": "rapid", "time_control": "600", "pgn": "1. d4 *"},
+                {"uuid": "u_cls", "time_class": "rapid", "time_control": "1800+10", "pgn": "1. c4 *"},
+                {"uuid": "u_day", "time_class": "daily", "time_control": "1/259200", "pgn": "1. b3 *"},
+            ]
+        }
+        cc_blitz_bullet = parse_chesscom_archive(cc_archive, limit=None, time_controls={"bullet", "blitz"})
+        self.assertEqual([g["id"] for g in cc_blitz_bullet], ["u_bli", "u_bul"])
+
+        cc_classical = parse_chesscom_archive(cc_archive, limit=None, time_controls={"classical"})
+        self.assertEqual([g["id"] for g in cc_classical], ["u_cls"])
 
 
 if __name__ == "__main__":

@@ -7,8 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsc --outDir /tmp/chessopreps-web-test --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --rootDir src src/lib/chessTensor.ts src/lib/engines.ts src/lib/maiaVocab.ts && node -e \"require('fs').writeFileSync('/tmp/chessopreps-web-test/package.json','{\\\"type\\\":\\\"module\\\"}')\" && node --test tests/chessTensor.test.mjs",
-    "postinstall": "node -e \"const fs=require('fs'),p=require('path');const src=p.join('node_modules','onnxruntime-web','dist'),dst=p.join('public','engines','ort');if(fs.existsSync(src)){fs.mkdirSync(dst,{recursive:true});for(const f of ['ort-wasm-simd-threaded.wasm','ort-wasm-simd-threaded.mjs']){const s=p.join(src,f);if(fs.existsSync(s))fs.copyFileSync(s,p.join(dst,f));}}\""
+    "test": "tsc --outDir /tmp/chessopreps-web-test --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --rootDir src src/lib/chessTensor.ts src/lib/engines.ts src/lib/maiaVocab.ts src/lib/gameAnalysis.ts src/lib/swissPairing.ts src/lib/uscfRating.ts && ln -sfn \"$PWD/node_modules\" /tmp/chessopreps-web-test/node_modules && node -e \"const fs=require('fs');fs.writeFileSync('/tmp/chessopreps-web-test/package.json',JSON.stringify({type:'module'}));const p='/tmp/chessopreps-web-test/lib/gameAnalysis.js';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('./chessTensor','./chessTensor.js'));\" && node --test tests/chessTensor.test.mjs tests/gameAnalysis.test.mjs tests/swissPairing.test.mjs tests/uscfRating.test.mjs",
+    "postinstall": "node scripts/sync-engines.mjs"
   },
   "dependencies": {
     "@lichess-org/chessground": "^9.1.1",

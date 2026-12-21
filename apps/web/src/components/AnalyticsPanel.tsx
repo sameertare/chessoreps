@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { apiFetch } from "@/lib/api";
 
 interface AnalyticsSummary {
   total_cards: number;
@@ -69,7 +68,7 @@ export default function AnalyticsPanel({
     try {
       const qs =
         scopeSelected && selectedRepId ? `?repertoire_id=${selectedRepId}` : "";
-      const res = await fetch(`${API_BASE}/api/analytics${qs}`);
+      const res = await apiFetch(`/api/analytics${qs}`);
       if (!res.ok) throw new Error("Failed to load FSRS analytics");
       const json: AnalyticsResponse = await res.json();
       setData(json);
@@ -87,17 +86,31 @@ export default function AnalyticsPanel({
   const handleBackfillIndex = async () => {
     setIndexing(true);
     setIndexMessage(null);
+    let totalIndexed = 0;
     try {
-      const res = await fetch(`${API_BASE}/api/repertoires/index-embeddings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          repertoire_id: scopeSelected && selectedRepId ? selectedRepId : null,
-        }),
-      });
-      if (!res.ok) throw new Error("Backfill failed");
-      const json = await res.json();
-      setIndexMessage(`Indexed ${json.indexed_nodes} node embeddings in pgvector.`);
+      while (true) {
+        const res = await apiFetch("/api/repertoires/index-embeddings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            repertoire_id: scopeSelected && selectedRepId ? selectedRepId : null,
+            batch_limit: 256,
+            sync_all: false,
+          }),
+        });
+        if (!res.ok) throw new Error("Backfill failed");
+        const json = await res.json();
+        totalIndexed += json.indexed_nodes ?? 0;
+        setIndexMessage(
+          `Indexed ${totalIndexed} Maia-2 neural embeddings (${json.remaining ?? 0} remaining)...`
+        );
+        if (!json.remaining || json.indexed_nodes === 0) {
+          setIndexMessage(
+            `Indexed ${totalIndexed} Maia-2 neural embeddings (${json.remaining ?? 0} remaining).`
+          );
+          break;
+        }
+      }
     } catch (err) {
       setIndexMessage(err instanceof Error ? err.message : "Index error");
     } finally {
@@ -171,7 +184,7 @@ export default function AnalyticsPanel({
               onClick={handleBackfillIndex}
               style={{ fontSize: "0.76rem" }}
             >
-              {indexing ? "Indexing..." : "Sync pgvector Index"}
+              {indexing ? "Encoding..." : "Sync Maia-2 Index"}
             </button>
           </div>
         </div>

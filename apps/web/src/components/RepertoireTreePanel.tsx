@@ -1,8 +1,8 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { apiFetch } from "@/lib/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const START_NORMALIZED_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
 
 export interface RepertoireTreeNode {
@@ -62,7 +62,7 @@ export default function RepertoireTreePanel({
     setExporting(true);
     setFeedback(null);
     try {
-      const res = await fetch(`${API_BASE}/api/repertoires/${repertoireId}/export`);
+      const res = await apiFetch(`/api/repertoires/${repertoireId}/export`);
       if (!res.ok) throw new Error("Failed to export PGN");
       const data: { filename: string; pgn: string } = await res.json();
       const blob = new Blob([data.pgn], { type: "application/x-chess-pgn;charset=utf-8" });
@@ -94,7 +94,7 @@ export default function RepertoireTreePanel({
     setSavingNote(true);
     setFeedback(null);
     try {
-      const res = await fetch(`${API_BASE}/api/nodes/${nodeId}`, {
+      const res = await apiFetch(`/api/nodes/${nodeId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ theory_comment: noteDraft }),
@@ -124,7 +124,7 @@ export default function RepertoireTreePanel({
     setAddingMove(true);
     setFeedback(null);
     try {
-      const res = await fetch(`${API_BASE}/api/repertoires/${repertoireId}/nodes`, {
+      const res = await apiFetch(`/api/repertoires/${repertoireId}/nodes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
