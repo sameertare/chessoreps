@@ -33,6 +33,7 @@ interface RepertoireSummary {
 
 export default function HomePage() {
   const [repertoires, setRepertoires] = useState<RepertoireSummary[]>([]);
+  const [repRefreshKey, setRepRefreshKey] = useState(0);
   const [selectedRepId, setSelectedRepId] = useState<string | null>(null);
   const [dueCards, setDueCards] = useState<DrillCard[]>([]);
   const [loadingDue, setLoadingDue] = useState(false);
@@ -45,7 +46,11 @@ export default function HomePage() {
   const [treeNodes, setTreeNodes] = useState<RepertoireTreeNode[]>([]);
   const [loadingTree, setLoadingTree] = useState(false);
   const [lineReplyNote, setLineReplyNote] = useState<string | null>(null);
-  const [pendingSelectNodeId, setPendingSelectNodeId] = useState<string | null>(null);
+  const [pendingSelectTarget, setPendingSelectTarget] = useState<{
+    repertoireId: string;
+    nodeId: string;
+  } | null>(null);
+  const [loadedDueRepId, setLoadedDueRepId] = useState<string | null>(null);
   const [externalAnalysisPgn, setExternalAnalysisPgn] = useState<{ id: number; pgn: string } | null>(null);
   const [customSparPos, setCustomSparPos] = useState<CustomSparPosition | null>(null);
 
@@ -145,6 +150,7 @@ export default function HomePage() {
   const fetchDueCards = useCallback(
     async (repertoireId: string, mode: "line" | "due" = drillMode) => {
       setLoadingDue(true);
+      setLoadedDueRepId(null);
       setLineReplyNote(null);
       try {
         const res = await apiFetch(
@@ -153,6 +159,7 @@ export default function HomePage() {
         if (!res.ok) throw new Error("Failed to fetch due cards");
         const data = await res.json();
         setDueCards(data.cards ?? []);
+        setLoadedDueRepId(repertoireId);
       } catch (err) {
         setStatusMessage(err instanceof Error ? err.message : "Error loading drills");
       } finally {
@@ -177,8 +184,16 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    fetchCurrentUser();
-    fetchRepertoires();
+    let cancelled = false;
+    (async () => {
+      await fetchCurrentUser();
+      if (!cancelled) {
+        await fetchRepertoires();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [fetchCurrentUser, fetchRepertoires]);
 
   useEffect(() => {
@@ -196,13 +211,19 @@ export default function HomePage() {
   }, [selectedRepId, viewTab, fetchTree]);
 
   useEffect(() => {
-    if (!pendingSelectNodeId || dueCards.length === 0) return;
-    const idx = dueCards.findIndex((c) => c.node_id === pendingSelectNodeId);
+    if (
+      !pendingSelectTarget ||
+      loadingDue ||
+      loadedDueRepId !== pendingSelectTarget.repertoireId
+    ) {
+      return;
+    }
+    const idx = dueCards.findIndex((c) => c.node_id === pendingSelectTarget.nodeId);
     if (idx > 0) {
       setDueCards((prev) => [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)]);
     }
-    setPendingSelectNodeId(null);
-  }, [pendingSelectNodeId, dueCards]);
+    setPendingSelectTarget(null);
+  }, [pendingSelectTarget, loadingDue, loadedDueRepId, dueCards]);
 
   const handleImport = async (e: FormEvent) => {
     e.preventDefault();
@@ -244,6 +265,7 @@ export default function HomePage() {
       setPgnFile(null);
       setShowImportPgn(false);
       await fetchRepertoires();
+      setRepRefreshKey((k) => k + 1);
       setSelectedRepId(result.repertoire_id);
       await fetchDueCards(result.repertoire_id);
     } catch (err) {
@@ -261,6 +283,7 @@ export default function HomePage() {
       if (!res.ok) throw new Error("Failed to delete repertoire");
       setStatusMessage(`Deleted "${repTitle}".`);
       await fetchRepertoires();
+      setRepRefreshKey((k) => k + 1);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Delete error");
     }
@@ -319,7 +342,7 @@ export default function HomePage() {
 
   const handleDrillNodeFromAnalytics = (repertoireId: string, nodeId: string) => {
     setLineReplyNote(null);
-    setPendingSelectNodeId(nodeId);
+    setPendingSelectTarget({ repertoireId, nodeId });
     setSelectedRepId(repertoireId);
     setViewTab("drill");
   };
@@ -331,6 +354,7 @@ export default function HomePage() {
       fetchDueCards(selectedRepId, drillMode),
       fetchRepertoires(),
     ]);
+    setRepRefreshKey((k) => k + 1);
   };
 
   const handleAnalysisUpdate = useCallback(
@@ -368,6 +392,7 @@ export default function HomePage() {
       setDueCards([]);
       setTreeNodes([]);
       setStatusMessage(`Signed in as @${data.user.username}.`);
+      setRepRefreshKey((k) => k + 1);
       await fetchRepertoires();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Auth error");
@@ -383,6 +408,7 @@ export default function HomePage() {
     setDueCards([]);
     setTreeNodes([]);
     setStatusMessage("Switched back to local profile.");
+    setRepRefreshKey((k) => k + 1);
     await fetchRepertoires();
   };
 
@@ -422,16 +448,6 @@ export default function HomePage() {
         </div>
 
         <div className="header-pills">
-          <div className="stat-pill">
-            <span>Repertoires</span>
-            <strong className="mono">{repertoires.length}</strong>
-          </div>
-          <div className="stat-pill">
-            <span>Due Today</span>
-            <strong className="mono" style={{ color: totalDue > 0 ? "var(--accent)" : "var(--good)" }}>
-              {totalDue}
-            </strong>
-          </div>
           <button
             type="button"
             className="stat-pill"
@@ -980,9 +996,13 @@ export default function HomePage() {
             />
           </div>
 
-          {viewTab === "swiss" || viewTab === "import" || viewTab === "analysis" ? null : viewTab === "analytics" ? (
+          {viewTab === "swiss" ||
+          viewTab === "uscf" ||
+          viewTab === "import" ||
+          viewTab === "analysis" ? null : viewTab === "analytics" ? (
             <AnalyticsPanel
               selectedRepId={selectedRepId}
+              refreshKey={repRefreshKey}
               onDrillNode={handleDrillNodeFromAnalytics}
             />
           ) : viewTab === "spar" ? (

@@ -312,7 +312,11 @@ export function toNormalizedFen4(fen: string): string {
  * into clean per-game chunks without breaking inside {comments} or (variations).
  */
 export function splitPgnGames(pgnText: string): string[] {
-  const normalized = pgnText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trim();
+  const normalized = pgnText
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/(^|[\s}])(1-0|0-1|1\/2-1\/2|\*)\s*(?=\[Event\s+")/gm, "$1$2\n\n")
+    .trim();
   if (!normalized) return [];
 
   const games: string[] = [];
@@ -324,16 +328,20 @@ export function splitPgnGames(pgnText: string): string[] {
   const lines = normalized.split("\n");
   for (const line of lines) {
     const trimmed = line.trim();
+    const isEventTag = /^\[Event\s+"/.test(trimmed);
     const isTopLevelTag =
-      braceDepth === 0 &&
-      parenDepth === 0 &&
-      /^\[[A-Za-z0-9_]+\s+"/.test(trimmed);
+      (braceDepth === 0 &&
+        parenDepth === 0 &&
+        /^\[[A-Za-z0-9_]+\s+"/.test(trimmed)) ||
+      (hasMovetext && isEventTag);
 
     if (isTopLevelTag && hasMovetext && currentLines.length > 0) {
       const chunk = currentLines.join("\n").trim();
       if (chunk) games.push(chunk);
       currentLines = [];
       hasMovetext = false;
+      braceDepth = 0;
+      parenDepth = 0;
     }
 
     currentLines.push(line);
@@ -852,7 +860,11 @@ export function summarizeStudyAnalysis(
     topPlayer && games.length >= 2 && topPlayer.count >= 2 ? topPlayer.displayName : null;
 
   const perspectivePlayer =
-    focusMode.type === "player" ? focusMode.name : dominantPlayer;
+    focusMode.type === "player"
+      ? focusMode.name
+      : focusMode.type === "both"
+        ? dominantPlayer
+        : null;
   const perspectiveLower = perspectivePlayer ? perspectivePlayer.trim().toLowerCase() : null;
 
   const isIncludedColor = (g: AnalyzedGameRecord, color: "w" | "b"): boolean => {
@@ -932,7 +944,21 @@ export function summarizeStudyAnalysis(
 
     const isHeroW = perspectiveLower !== null && whiteName.toLowerCase() === perspectiveLower;
     const isHeroB = perspectiveLower !== null && blackName.toLowerCase() === perspectiveLower;
-    const playerSide: "w" | "b" | null = isHeroW ? "w" : isHeroB ? "b" : null;
+    const playerSide: "w" | "b" | null =
+      focusMode.type === "color"
+        ? focusMode.color
+        : isHeroW
+          ? "w"
+          : isHeroB
+            ? "b"
+            : null;
+    if (
+      (focusMode.type === "player" ||
+        (focusMode.type === "both" && perspectiveLower !== null)) &&
+      playerSide === null
+    ) {
+      continue;
+    }
     const opponentName =
       playerSide === "w"
         ? blackName

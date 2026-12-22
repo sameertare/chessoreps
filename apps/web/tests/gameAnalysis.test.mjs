@@ -377,3 +377,92 @@ test("buildTrainingStudyPgn generates round-trip multi-chapter sparring study an
   assert.ok(mdOut.markdown.includes("## Training Opportunities & How to Fix"));
   assert.ok(mdOut.markdown.includes("## Generated Sparring Study Chapters (No-Spoiler)"));
 });
+
+test("summarizeStudyAnalysis aligns color focus and excludes non-matching player games", () => {
+  const neutral = { depth: 10, scoreType: "cp", scoreValue: 20, bestMoveUci: "e2e4", pv: [] };
+  const makeRecord = (index, white, black, result) => {
+    const pgn = `[Event "Test Cup"]\n[White "${white}"]\n[Black "${black}"]\n[Opening "French Defense"]\n[Result "${result}"]\n\n1. e4 e6 2. d4 d5 *`;
+    const parsed = parseGamePgn(pgn);
+    return {
+      index,
+      title: `Game ${index}`,
+      headers: parsed.headers,
+      moves: parsed.plies.map((p) => ({
+        ...p,
+        evalBeforeWhite: neutral,
+        evalAfterWhite: neutral,
+        bestMoveUci: p.uci,
+        bestMoveSan: p.san,
+        bestPv: [p.uci],
+        bestPvSteps: [],
+        cpLoss: 0,
+        winPctBefore: 52,
+        winPctAfter: 52,
+        winLoss: 0,
+        classification: "best",
+        bookDeviation: null,
+      })),
+    };
+  };
+
+  // Dominant player "Sam" repeats twice; "Other1 vs Other2" is a 3rd game
+  const records = [
+    makeRecord(0, "Sam", "OppA", "1-0"),
+    makeRecord(1, "OppB", "Sam", "0-1"),
+    makeRecord(2, "Other1", "Other2", "1-0"),
+  ];
+
+  // Focus on Black across all games should count Black outcomes even when dominant player Sam played White in game 0
+  const blackFocus = summarizeStudyAnalysis(records, { type: "color", color: "b" });
+  assert.equal(blackFocus.openingGameRows.length, 3);
+  assert.equal(blackFocus.openingGameRows[0].playerSide, "b");
+  assert.equal(blackFocus.openingGameRows[0].outcome, "loss");
+  assert.equal(blackFocus.openingGameRows[1].outcome, "win");
+
+  // Focus on player "Sam" should exclude game 2 where Sam did not play
+  const samFocus = summarizeStudyAnalysis(records, { type: "player", name: "Sam" });
+  assert.equal(samFocus.openingGameRows.length, 2);
+  assert.equal(samFocus.wldOverall.wins, 2);
+  assert.equal(samFocus.wldOverall.losses, 0);
+
+  // Focus "both" with dominantPlayer "Sam" should also exclude unrelated game 2 from Sam's W/L/D
+  const bothFocus = summarizeStudyAnalysis(records, { type: "both" });
+  assert.equal(bothFocus.dominantPlayer, "Sam");
+  assert.equal(bothFocus.openingGameRows.length, 2);
+  assert.equal(bothFocus.wldOverall.wins, 2);
+  assert.equal(bothFocus.wldOverall.losses, 0);
+});
+
+test("splitPgnGames preserves all games even when an earlier game has an unclosed paren or brace", () => {
+  const mixedPgn = [
+    '[Event "Lichess Game 1"]',
+    '[White "Sam"]',
+    '[Black "OppA"]',
+    '[Result "1-0"]',
+    "",
+    "1. e4 { unclosed comment ( 2. d4 } 1... e5 2. Nf3 1-0",
+    "",
+    '[Event "Live Chess"]',
+    '[Site "Chess.com"]',
+    '[White "OppB"]',
+    '[Black "Sam"]',
+    '[Result "0-1"]',
+    "",
+    "1. d4 d5 2. c4 e6 0-1",
+  ].join("\n");
+
+  const chunks = splitPgnGames(mixedPgn);
+  assert.equal(chunks.length, 2);
+  const parsed = parseMultiGamePgn(mixedPgn);
+  assert.equal(parsed.games.length, 2);
+  assert.equal(parsed.games[0].parsed.headers.White, "Sam");
+  assert.equal(parsed.games[1].parsed.headers.Black, "Sam");
+});
+
+test("splitPgnGames handles CR-only line endings and inline [Event] after result token", () => {
+  const crOnly = '[Event "G1"]\r[Result "1-0"]\r\r1. e4 e5 1-0 [Event "G2"]\r[Result "0-1"]\r\r1. d4 d5 0-1';
+  const chunks = splitPgnGames(crOnly);
+  assert.equal(chunks.length, 2);
+  const parsed = parseMultiGamePgn(crOnly);
+  assert.equal(parsed.games.length, 2);
+});

@@ -45,7 +45,7 @@ def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[Parse
     ) -> None:
         for child in node.variations:
             move = child.move
-            if move is None:
+            if move is None or move == chess.Move.null():
                 continue
 
             parent_fen = normalize_fen(board)
@@ -100,7 +100,8 @@ def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[Parse
         if game is None:
             break
 
-        eco_code = game.headers.get("ECO")
+        raw_eco = game.headers.get("ECO")
+        eco_code = raw_eco.strip()[:8] if raw_eco and raw_eco.strip() != "?" else None
         opening_name = (
             game.headers.get("Opening")
             or game.headers.get("Variation")
@@ -110,7 +111,7 @@ def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[Parse
             default_title = opening_name
 
         board = game.board()
-        walk(game, board, eco_code if eco_code != "?" else None, opening_name if opening_name != "?" else None)
+        walk(game, board, eco_code, opening_name if opening_name != "?" else None)
 
     return default_title, list(edges_by_key.values())
 
@@ -136,7 +137,7 @@ def parse_pgn_grouped(
     ) -> None:
         for child in node.variations:
             move = child.move
-            if move is None:
+            if move is None or move == chess.Move.null():
                 continue
 
             parent_fen = normalize_fen(board)
@@ -191,9 +192,8 @@ def parse_pgn_grouped(
         if game is None:
             break
 
-        eco_code = game.headers.get("ECO")
-        if eco_code == "?":
-            eco_code = None
+        raw_eco = game.headers.get("ECO")
+        eco_code = raw_eco.strip()[:8] if raw_eco and raw_eco.strip() != "?" else None
 
         raw_name = (
             game.headers.get("Opening")
@@ -265,7 +265,9 @@ def export_nodes_to_pgn(
     nodes: list[dict[str, Any]],
 ) -> str:
     """Reconstruct a multi-variation PGN string from repertoire_nodes edges."""
-    start_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+    from app.repertoire_graph import START_NORMALIZED_FEN, resolve_root_fens
+
+    roots = resolve_root_fens(nodes, START_NORMALIZED_FEN)
     children: dict[str, list[dict[str, Any]]] = {}
     first_eco: str | None = None
 
@@ -278,19 +280,6 @@ def export_nodes_to_pgn(
 
     for bucket in children.values():
         bucket.sort(key=lambda n: (str(n.get("move_san") or ""), str(n.get("move_uci") or "")))
-
-    game = chess.pgn.Game()
-    game.headers["Event"] = title
-    game.headers["Opening"] = title
-    if side == "white":
-        game.headers["White"] = "Repertoire"
-        game.headers["Black"] = "Opponent"
-    else:
-        game.headers["White"] = "Opponent"
-        game.headers["Black"] = "Repertoire"
-    if first_eco:
-        game.headers["ECO"] = first_eco
-    game.headers["Result"] = "*"
 
     visited_edges: set[str] = set()
     active_fens: set[str] = set()
@@ -317,7 +306,26 @@ def export_nodes_to_pgn(
             build_branch(child_pgn, edge["normalized_fen"])
         active_fens.remove(fen)
 
-    build_branch(game, start_fen)
-    exporter = chess.pgn.StringExporter(headers=True, variations=True, comments=True)
-    return game.accept(exporter)
+    exported_games: list[str] = []
+    for root_idx, start_fen in enumerate(roots):
+        game = chess.pgn.Game()
+        if start_fen != START_NORMALIZED_FEN:
+            game.setup(chess.Board(f"{start_fen} 0 1"))
+        game.headers["Event"] = title if len(roots) == 1 else f"{title} ({root_idx + 1})"
+        game.headers["Opening"] = title
+        if side == "white":
+            game.headers["White"] = "Repertoire"
+            game.headers["Black"] = "Opponent"
+        else:
+            game.headers["White"] = "Opponent"
+            game.headers["Black"] = "Repertoire"
+        if first_eco:
+            game.headers["ECO"] = first_eco
+        game.headers["Result"] = "*"
+        build_branch(game, start_fen)
+        if root_idx == 0 or game.variations:
+            exporter = chess.pgn.StringExporter(headers=True, variations=True, comments=True)
+            exported_games.append(game.accept(exporter))
+
+    return "\n\n".join(exported_games)
 

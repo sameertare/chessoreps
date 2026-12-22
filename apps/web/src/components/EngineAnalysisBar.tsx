@@ -53,6 +53,8 @@ export default function EngineAnalysisBar({
   const [humanWinProb, setHumanWinProb] = useState<number | null>(null);
 
   const fullFen = useMemo(() => toFullFen(fen), [fen]);
+  const activeQueryRef = useRef<{ fen: string; elo: MaiaEloBucket }>({ fen: fullFen, elo });
+  activeQueryRef.current = { fen: fullFen, elo };
   const sideToMove = useMemo<"w" | "b">(
     () => (fullFen.split(/\s+/)[1] === "b" ? "b" : "w"),
     [fullFen]
@@ -99,6 +101,7 @@ export default function EngineAnalysisBar({
           stockfishMessage: msg.message,
         }));
       } else if (msg.type === "eval" || msg.type === "bestmove") {
+        if (msg.fen && msg.fen !== activeQueryRef.current.fen) return;
         setRawSfEval({
           depth: msg.depth,
           scoreType: msg.scoreType,
@@ -118,6 +121,12 @@ export default function EngineAnalysisBar({
           maiaMessage: msg.message,
         }));
       } else if (msg.type === "predictions") {
+        if (
+          (msg.fen && msg.fen !== activeQueryRef.current.fen) ||
+          (msg.elo && msg.elo !== activeQueryRef.current.elo)
+        ) {
+          return;
+        }
         setPredictions(msg.predictions ?? []);
         setHumanWinProb(
           typeof msg.sideToMoveWinProb === "number" ? msg.sideToMoveWinProb : null

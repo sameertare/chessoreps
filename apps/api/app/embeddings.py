@@ -66,16 +66,15 @@ class _MaiaEncoderClient:
             [node_bin, str(_ENCODER_SCRIPT)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             cwd=str(_REPO_ROOT),
         )
         assert proc.stdout is not None
         ready_line = proc.stdout.readline()
         if not ready_line:
-            stderr = proc.stderr.read() if proc.stderr else ""
             proc.kill()
-            raise RuntimeError(f"Maia-2 encoder failed to start: {stderr}")
+            raise RuntimeError("Maia-2 encoder failed to start")
         ready = json.loads(ready_line)
         if not ready.get("ready"):
             proc.kill()
@@ -104,6 +103,8 @@ class _MaiaEncoderClient:
                 proc.stdin.write(json.dumps({"fens": fens, "elo": elo}) + "\n")
                 proc.stdin.flush()
                 resp_line = proc.stdout.readline()
+                if not resp_line:
+                    raise RuntimeError("Maia-2 encoder closed unexpectedly on retry")
                 resp = json.loads(resp_line)
 
             if "error" in resp:

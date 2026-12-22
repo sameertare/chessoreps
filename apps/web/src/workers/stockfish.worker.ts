@@ -8,8 +8,9 @@ interface AnalyzeMsg {
 
 let engineWorker: Worker | null = null;
 let ready = false;
-let isSearching = false;
+let pendingBestmoves = 0;
 let ignoreNextBestmove = 0;
+let currentFen: string | null = null;
 let currentDepth = 0;
 let currentScoreType: "cp" | "mate" = "cp";
 let currentScoreValue = 0;
@@ -66,6 +67,7 @@ async function initStockfish(): Promise<void> {
         parseUciInfo(line);
         self.postMessage({
           type: "eval",
+          fen: currentFen,
           depth: currentDepth,
           scoreType: currentScoreType,
           scoreValue: currentScoreValue,
@@ -73,15 +75,15 @@ async function initStockfish(): Promise<void> {
           pv: currentPv,
         });
       } else if (line.startsWith("bestmove ")) {
+        pendingBestmoves = Math.max(0, pendingBestmoves - 1);
         if (ignoreNextBestmove > 0) {
           ignoreNextBestmove -= 1;
-          isSearching = false;
           return;
         }
-        isSearching = false;
         const bestMoveUci = line.split(/\s+/)[1] ?? null;
         self.postMessage({
           type: "bestmove",
+          fen: currentFen,
           depth: currentDepth,
           scoreType: hasScoreForCurrentSearch ? currentScoreType : "cp",
           scoreValue: hasScoreForCurrentSearch ? currentScoreValue : 0,
@@ -116,23 +118,24 @@ self.onmessage = async (event: MessageEvent<AnalyzeMsg>) => {
     return;
   }
   if (msg.type === "stop" && engineWorker) {
-    if (isSearching) {
-      ignoreNextBestmove += 1;
+    if (pendingBestmoves > ignoreNextBestmove) {
+      ignoreNextBestmove = pendingBestmoves;
       engineWorker.postMessage("stop");
     }
     return;
   }
   if (msg.type === "analyze" && msg.fen && engineWorker && ready) {
-    if (isSearching) {
-      ignoreNextBestmove += 1;
+    if (pendingBestmoves > ignoreNextBestmove) {
+      ignoreNextBestmove = pendingBestmoves;
       engineWorker.postMessage("stop");
     }
+    currentFen = msg.fen;
     currentDepth = 0;
     currentScoreType = "cp";
     currentScoreValue = 0;
     currentPv = [];
     hasScoreForCurrentSearch = false;
-    isSearching = true;
+    pendingBestmoves += 1;
     engineWorker.postMessage(`position fen ${msg.fen}`);
     engineWorker.postMessage(`go depth ${msg.depth ?? 14}`);
   }

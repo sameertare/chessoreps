@@ -118,6 +118,8 @@ export default function MaiaSparBoard({
     text: side === "white" ? "Play your first move as White." : "Waiting for Maia-2 to open as White...",
   });
   const [rawSfEval, setRawSfEval] = useState<StockfishEval | null>(null);
+  const [gameEpoch, setGameEpoch] = useState(0);
+  const prevRepIdRef = useRef<string>(repertoireId);
 
   const edgesByParent = useMemo(() => {
     const map = new Map<string, RepertoireTreeNode[]>();
@@ -247,6 +249,7 @@ export default function MaiaSparBoard({
           stockfishMessage: msg.message,
         }));
       } else if (msg.type === "eval" || msg.type === "bestmove") {
+        if (msg.fen && msg.fen !== chessRef.current.fen()) return;
         setRawSfEval({
           depth: msg.depth,
           scoreType: msg.scoreType,
@@ -334,26 +337,48 @@ export default function MaiaSparBoard({
   }, [edgesByParent, elo, replyStyle, syncBoard, userTurnCode]);
 
   const resetGame = useCallback(() => {
-    const fresh = new Chess(customPosition?.fen || undefined);
+    let fresh: Chess;
+    let badCustomFen = false;
+    try {
+      fresh = new Chess(customPosition?.fen || undefined);
+    } catch {
+      fresh = new Chess();
+      badCustomFen = true;
+    }
     chessRef.current = fresh;
     pendingMaiaFenRef.current = null;
     setHistory([]);
     setRawSfEval(null);
     setBanner({
       kind: "info",
-      text: customPosition
-        ? `Sparring position reset — play your move as ${side === "white" ? "White" : "Black"}.`
-        : side === "white"
-          ? "New sparring game — play your opening move as White."
-          : "New sparring game — Maia-2 is thinking as White...",
-      detail: customPosition?.detail ?? null,
+      text: badCustomFen
+        ? "Invalid custom position FEN — reset to starting position."
+        : customPosition
+          ? `Sparring position reset — play your move as ${side === "white" ? "White" : "Black"}.`
+          : side === "white"
+            ? "New sparring game — play your opening move as White."
+            : "New sparring game — Maia-2 is thinking as White...",
+      detail: badCustomFen ? null : customPosition?.detail ?? null,
     });
     syncBoard();
   }, [customPosition, side, syncBoard]);
 
   useEffect(() => {
+    const repChanged = prevRepIdRef.current !== repertoireId;
+    prevRepIdRef.current = repertoireId;
+    if (repChanged && customPosition && onClearCustomPosition) {
+      onClearCustomPosition();
+      return;
+    }
     if (!boardRef.current) return;
-    const chess = new Chess(customPosition?.fen || undefined);
+    let chess: Chess;
+    let badCustomFen = false;
+    try {
+      chess = new Chess(customPosition?.fen || undefined);
+    } catch {
+      chess = new Chess();
+      badCustomFen = true;
+    }
     chessRef.current = chess;
     const turn = chess.turn();
     const isUsersTurn = turn === (side === "white" ? "w" : "b");
@@ -378,15 +403,31 @@ export default function MaiaSparBoard({
       },
     });
     cgRef.current = cg;
+    pendingMaiaFenRef.current = null;
+    setRawSfEval(null);
     setHistory([]);
     setFen(chess.fen());
-    if (customPosition) {
+    if (badCustomFen) {
+      setBanner({
+        kind: "info",
+        text: "Invalid custom position FEN — loaded starting position instead.",
+      });
+    } else if (customPosition) {
       setBanner({
         kind: "info",
         text: `Training Position: ${customPosition.title}`,
         detail: customPosition.detail ?? null,
       });
+    } else {
+      setBanner({
+        kind: "info",
+        text:
+          side === "white"
+            ? "Play your first move as White."
+            : "Waiting for Maia-2 to open as White...",
+      });
     }
+    setGameEpoch((n) => n + 1);
 
     return () => {
       cg.destroy();
@@ -427,7 +468,7 @@ export default function MaiaSparBoard({
         });
       }
     }
-  }, [elo, engineStatus.maia, fen, userTurnCode]);
+  }, [elo, engineStatus.maia, fen, userTurnCode, gameEpoch]);
 
   const handleUndo = () => {
     const chess = chessRef.current;

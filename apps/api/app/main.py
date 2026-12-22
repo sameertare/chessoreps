@@ -38,6 +38,7 @@ from app.embeddings import (
 )
 from app.external_games import (
     build_combined_pgn_tree,
+    build_multi_game_pgn,
     fetch_combined_games,
     fetch_external_games,
 )
@@ -63,7 +64,8 @@ def _effective_user_id(
     auth_user_id: UUID | None,
     explicit_user_id: UUID | None = None,
 ) -> UUID:
-    return auth_user_id or explicit_user_id or DEFAULT_USER_ID
+    del explicit_user_id  # Unauthenticated requests always use DEFAULT_USER_ID; never trust client-supplied user_id
+    return auth_user_id or DEFAULT_USER_ID
 
 
 async def _apply_migrations() -> None:
@@ -357,7 +359,7 @@ class ExternalGamesTreeRequest(BaseModel):
     platform: Literal["lichess", "chesscom", "both"] = "both"
     lichess_username: str | None = None
     chesscom_username: str | None = None
-    side: Literal["white", "black"] = "white"
+    side: Literal["white", "black", "both"] = "white"
     limit: int | None = Field(default=100, ge=1, le=5000)
     since_date: str | None = None
     time_controls: list[TimeControl] | None = None
@@ -489,6 +491,13 @@ async def build_external_games_tree(
     auth_user_id: UUID | None = Depends(resolve_user_id_from_header),
 ) -> dict:
     effective_user = _effective_user_id(auth_user_id, req.user_id)
+    if req.side == "both" and req.save_as_repertoire:
+        raise HTTPException(
+            status_code=400,
+            detail="Select White or Black to save a drill repertoire; use White + Black for multi-game downloads or analysis.",
+        )
+
+    fetch_side: Literal["white", "black"] | None = None if req.side == "both" else req.side
     try:
         games = await asyncio.to_thread(
             fetch_combined_games,
@@ -496,7 +505,7 @@ async def build_external_games_tree(
             req.lichess_username,
             req.chesscom_username,
             req.limit,
-            req.side,
+            fetch_side,
             req.since_date,
             req.time_controls,
         )
@@ -509,9 +518,10 @@ async def build_external_games_tree(
         ) from exc
 
     if not games:
+        side_desc = "White & Black" if req.side == "both" else req.side
         raise HTTPException(
             status_code=404,
-            detail=f"No {req.side} games found matching the selected filters.",
+            detail=f"No {side_desc} games found matching the selected filters.",
         )
 
     default_title_parts = []
@@ -519,23 +529,34 @@ async def build_external_games_tree(
         default_title_parts.append(f"Lichess:{req.lichess_username.strip()}")
     if req.platform in ("chesscom", "both") and req.chesscom_username:
         default_title_parts.append(f"Chess.com:{req.chesscom_username.strip()}")
+    side_label = "White + Black" if req.side == "both" else req.side.capitalize()
     tree_title = (
         req.title.strip()
         if req.title and req.title.strip()
-        else f"{' + '.join(default_title_parts)} ({req.side.capitalize()})"
+        else f"{' + '.join(default_title_parts)} ({side_label})"
     )
 
-    pgn_str, edges = await asyncio.to_thread(
-        build_combined_pgn_tree, games, req.side, tree_title, req.max_ply
-    )
-    if not edges:
+    games_pgn = await asyncio.to_thread(build_multi_game_pgn, games)
+    pgn_str = ""
+    edges = []
+    if req.side in ("white", "black"):
+        pgn_str, edges = await asyncio.to_thread(
+            build_combined_pgn_tree, games, req.side, tree_title, req.max_ply
+        )
+        if not edges and not games_pgn:
+            raise HTTPException(
+                status_code=400,
+                detail="Fetched games had no standard-position moves to merge.",
+            )
+
+    if req.save_as_repertoire and not edges:
         raise HTTPException(
             status_code=400,
-            detail="Fetched games had no standard-position moves to merge.",
+            detail="Fetched games had no standard-position moves to save as a repertoire.",
         )
 
     repertoire_result = None
-    if req.save_as_repertoire:
+    if req.save_as_repertoire and edges and req.side in ("white", "black"):
         async with get_conn() as conn:
             async with conn.transaction():
                 async with conn.cursor() as cur:
@@ -551,11 +572,13 @@ async def build_external_games_tree(
         "title": tree_title,
         "side": req.side,
         "filename": f"{slug}.pgn",
+        "games_filename": f"{slug}-all-games.pgn",
         "games_count": len(games),
         "lichess_count": lichess_count,
         "chesscom_count": chesscom_count,
         "nodes_count": len(edges),
         "pgn": pgn_str,
+        "games_pgn": games_pgn,
         "games_preview": games[:25],
         "repertoire": repertoire_result,
     }
@@ -692,6 +715,13 @@ async def get_due_drills(
     now = datetime.now(timezone.utc)
     async with get_conn() as conn:
         async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id FROM repertoires WHERE id = %s AND user_id = %s",
+                (repertoire_id, effective_user),
+            )
+            if await cur.fetchone() is None:
+                raise HTTPException(status_code=404, detail="Repertoire not found.")
+
             await cur.execute(
                 """
                 SELECT
@@ -884,9 +914,16 @@ async def explain_move_coaching(
                     raise HTTPException(status_code=404, detail="Repertoire node not found.")
 
                 provider = active_llm_provider()
+                pv_key = ",".join(req.stockfish_pv[:6]) if req.stockfish_pv else "none"
+                eval_key = str(req.stockfish_eval_cp) if req.stockfish_eval_cp is not None else "none"
+                prob_key = (
+                    f"{req.human_probability:.2f}"
+                    if req.human_probability is not None
+                    else "none"
+                )
                 cache_key = (
-                    f"{req.node_id}:{req.human_move_uci or 'none'}:"
-                    f"{req.maia_elo or 1500}:{provider}:{COACHING_MODEL_VERSION}"
+                    f"{req.node_id}:{req.human_move_uci or 'none'}:{prob_key}:"
+                    f"{req.maia_elo or 1500}:{eval_key}:{pv_key}:{provider}:{COACHING_MODEL_VERSION}"
                 )
 
                 cached_coaching = None
@@ -973,16 +1010,34 @@ async def explain_arbitrary_position(
 ) -> dict:
     effective_user = _effective_user_id(auth_user_id, req.user_id)
     try:
-        chess.Board(req.fen_before)
-        chess.Move.from_uci(req.played_move_uci)
+        board = chess.Board(req.fen_before)
+        move = chess.Move.from_uci(req.played_move_uci)
+        if not move or move not in board.legal_moves:
+            raise ValueError("Illegal move for position")
+        if req.fen_after:
+            chess.Board(req.fen_after)
+        if req.best_move_uci:
+            best_mv = chess.Move.from_uci(req.best_move_uci)
+            if not best_mv or best_mv not in board.legal_moves:
+                raise ValueError("Illegal best_move_uci for position")
+        if req.human_move_uci:
+            human_mv = chess.Move.from_uci(req.human_move_uci)
+            if not human_mv or human_mv not in board.legal_moves:
+                raise ValueError("Illegal human_move_uci for position")
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid FEN or move UCI.") from exc
+        raise HTTPException(status_code=400, detail="Invalid FEN or illegal move UCI.") from exc
 
     provider = active_llm_provider()
     norm_fen = " ".join(req.fen_before.strip().split()[:4])
+    pv_key = ",".join(req.stockfish_pv_san[:6]) if req.stockfish_pv_san else "none"
+    eval_key = str(req.stockfish_eval_cp) if req.stockfish_eval_cp is not None else "none"
+    prob_key = f"{req.human_probability:.2f}" if req.human_probability is not None else "none"
+    opening_key = (req.opening_name or "none").strip()[:48]
     cache_key = (
         f"pos:{norm_fen}:{req.played_move_uci}:{req.best_move_uci or 'none'}:"
-        f"{req.human_move_uci or 'none'}:{req.maia_elo or 1500}:{provider}:{COACHING_MODEL_VERSION}"
+        f"{req.classification}:{req.win_loss:.1f}:{opening_key}:"
+        f"{req.human_move_uci or 'none'}:{prob_key}:{req.maia_elo or 1500}:"
+        f"{eval_key}:{pv_key}:{provider}:{COACHING_MODEL_VERSION}"
     )
 
     async with get_conn() as conn:
@@ -1215,7 +1270,7 @@ async def add_repertoire_node(
                     except ValueError:
                         move_obj = None
 
-                if move_obj is None:
+                if move_obj is None or move_obj == chess.Move.null() or move_obj not in board.legal_moves:
                     raise HTTPException(
                         status_code=400,
                         detail=f"Illegal move '{raw_move}' for position.",

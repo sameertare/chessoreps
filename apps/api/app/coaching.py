@@ -70,9 +70,13 @@ def describe_pawn_structure(board: chess.Board) -> str:
 def _analyze_single_move(board: chess.Board, move_uci: str) -> dict[str, Any]:
     """Extract deterministic tactical & positional facts about a candidate move."""
     move = chess.Move.from_uci(move_uci)
+    if not move or move not in board.legal_moves:
+        raise ValueError(f"Illegal move UCI: {move_uci}")
     san = board.san(move)
     mover_color = board.turn
     piece = board.piece_at(move.from_square)
+    if piece is None:
+        raise ValueError(f"No piece on source square for {move_uci}")
     is_capture = board.is_capture(move)
     is_castling = board.is_castling(move)
     from_rank = chess.square_rank(move.from_square)
@@ -162,7 +166,7 @@ def generate_deterministic_coaching(
                 f"Maia-2{elo_str} shows players commonly opt for {label_san}{pct_str}. "
                 f"{human_info['facts'][0]} Your preparation favors {expected_move_san} instead: {expected_info['facts'][0]}"
             )
-        except ValueError:
+        except (ValueError, AssertionError, TypeError):
             trap_analysis = None
 
     return {
@@ -200,7 +204,7 @@ def generate_game_move_coaching(
     if best_move_uci and best_move_uci != played_move_uci:
         try:
             best_info = _analyze_single_move(board, best_move_uci)
-        except ValueError:
+        except (ValueError, AssertionError, TypeError):
             best_info = None
 
     best_label = best_move_san or (best_info["san"] if best_info else None)
@@ -244,7 +248,7 @@ def generate_game_move_coaching(
                 trap_analysis = (
                     f"Maia-2{elo_str} expected {h_san}{pct_str} most often here. {human_info['facts'][0]}"
                 )
-        except ValueError:
+        except (ValueError, AssertionError, TypeError):
             trap_analysis = None
 
     return {

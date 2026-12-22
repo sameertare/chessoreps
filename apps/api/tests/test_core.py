@@ -33,6 +33,7 @@ from app.embeddings import (  # noqa: E402
 )
 from app.external_games import (  # noqa: E402
     build_combined_pgn_tree,
+    build_multi_game_pgn,
     parse_chesscom_archive,
     parse_lichess_ndjson,
     parse_since_date,
@@ -480,6 +481,102 @@ class AuthCacheAndExternalGamesTests(unittest.TestCase):
 
         cc_classical = parse_chesscom_archive(cc_archive, limit=None, time_controls={"classical"})
         self.assertEqual([g["id"] for g in cc_classical], ["u_cls"])
+
+    def test_custom_fen_tree_path_and_export(self) -> None:
+        custom_pgn = (
+            '[Event "Custom Position Study"]\n'
+            '[SetUp "1"]\n'
+            '[FEN "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"]\n\n'
+            "2. Nf3 d6 3. d4 cxd4 *\n"
+        )
+        _, edges = parse_pgn_to_edges(custom_pgn, "white")
+        self.assertEqual(len(edges), 4)
+        nodes = [
+            {
+                "id": f"n{i}",
+                "parent_normalized_fen": e.parent_normalized_fen,
+                "normalized_fen": e.normalized_fen,
+                "move_uci": e.move_uci,
+                "move_san": e.move_san,
+                "eco_code": e.eco_code,
+                "opening_name": e.opening_name,
+                "theory_comment": e.theory_comment,
+                "nags": e.nags,
+                "is_user_move": e.is_user_move,
+            }
+            for i, e in enumerate(edges, start=1)
+        ]
+
+        tree = build_repertoire_tree(nodes, due_node_ids={"n1"})
+        self.assertEqual([row["move_san"] for row in tree], ["Nf3", "d6", "d4", "cxd4"])
+        self.assertEqual(tree[0]["ply"], 1)
+
+        path = build_path_to_position(nodes, nodes[-1]["parent_normalized_fen"])
+        self.assertEqual([step["move_san"] for step in path], ["Nf3", "d6", "d4"])
+
+        exported = export_nodes_to_pgn("Custom Study", "white", nodes)
+        self.assertIn('[SetUp "1"]', exported)
+        self.assertIn("1. Nf3 d6 2. d4 cxd4", exported)
+
+    def test_build_multi_game_pgn_combines_platforms_and_tags(self) -> None:
+        games = [
+            {
+                "id": "li1",
+                "platform": "lichess",
+                "white": "Sam",
+                "black": "OppA",
+                "result": "1-0",
+                "opening": "Caro-Kann",
+                "pgn": '[Event "Rated Rapid game"]\n[White "Sam"]\n[Black "OppA"]\n[Result "1-0"]\n\n1. e4 c6 2. d4 d5 1-0',
+            },
+            {
+                "id": "cc1",
+                "platform": "chesscom",
+                "white": "OppB",
+                "black": "Sam",
+                "result": "0-1",
+                "opening": "French",
+                "pgn": "1. e4 e6 2. d4 d5 0-1",
+            },
+        ]
+        combined = build_multi_game_pgn(games)
+        self.assertIn('[Event "Rated Rapid game"]', combined)
+        self.assertIn('[Event "Chess.com Game 2"]', combined)
+        self.assertIn('[Opening "French"]', combined)
+        self.assertIn("1. e4 c6 2. d4 d5 1-0", combined)
+        self.assertIn("1. e4 e6 2. d4 d5 0-1", combined)
+
+    def test_round2_guards_null_moves_eco_truncation_variants_and_coaching(self) -> None:
+        # Null moves skipped, sibling variation preserved, long ECO truncated cleanly to <= 8 chars
+        _, edges = parse_pgn_to_edges('[ECO "B12-CaroKann"]\n1. e4 -- (1... e5 2. Nf3) *', "white")
+        self.assertEqual([e.move_uci for e in edges], ["e2e4", "e7e5", "g1f3"])
+        self.assertEqual(edges[0].eco_code, "B12-Caro")
+
+        # Lichess variant & aborted games excluded; Chess.com rules != chess excluded
+        ndjson = "\n".join([
+            json.dumps({"id": "v1", "variant": "crazyhouse", "speed": "blitz", "status": "mate", "pgn": "1. e4 *"}),
+            json.dumps({"id": "a1", "variant": "standard", "speed": "blitz", "status": "aborted", "pgn": "1. e4 *"}),
+            json.dumps({"id": "s1", "variant": "standard", "speed": "blitz", "status": "resign", "winner": "white", "pgn": "1. e4 e5 1-0"}),
+        ])
+        self.assertEqual([g["id"] for g in parse_lichess_ndjson(ndjson)], ["s1"])
+
+        cc_archive = {
+            "games": [
+                {"uuid": "ch1", "rules": "crazyhouse", "time_class": "blitz", "pgn": "1. e4 *"},
+                {"uuid": "std1", "rules": "chess", "time_class": "blitz", "white": {"username": "A", "result": "resigned"}, "black": {"username": "B", "result": "win"}, "pgn": "1. d4 d5 0-1"},
+            ]
+        }
+        self.assertEqual([g["id"] for g in parse_chesscom_archive(cc_archive, limit=None)], ["std1"])
+
+        # Illegal optional best_move_uci / human_move_uci should not crash coaching
+        res = generate_game_move_coaching(
+            fen_before="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            played_move_uci="e2e4",
+            played_move_san="e4",
+            best_move_uci="0000",
+            human_move_uci="a1h8",
+        )
+        self.assertIn("summary", res)
 
 
 if __name__ == "__main__":

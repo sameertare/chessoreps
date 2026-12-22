@@ -92,6 +92,7 @@ export default function OpeningDrillBoard({
 }: OpeningDrillBoardProps) {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
+  const chessRef = useRef<Chess | null>(null);
 
   const [status, setStatus] = useState<"prompt" | "correct" | "incorrect" | "revealed">("prompt");
   const [playedSan, setPlayedSan] = useState<string | null>(null);
@@ -113,6 +114,7 @@ export default function OpeningDrillBoard({
     setPreviewIdx(null);
 
     const chess = new Chess(initialFen);
+    chessRef.current = chess;
     const turnColor = chess.turn() === "w" ? "white" : "black";
 
     const cg = Chessground(boardRef.current, {
@@ -133,10 +135,16 @@ export default function OpeningDrillBoard({
       },
       events: {
         move: (orig: Key, dest: Key) => {
-          const moveObj = chess.move({
+          const activeChess = chessRef.current;
+          if (!activeChess) return;
+          const expectedPromo =
+            card.move_uci.length > 4 && `${orig}${dest}` === card.move_uci.slice(0, 4)
+              ? card.move_uci[4]
+              : "q";
+          const moveObj = activeChess.move({
             from: orig as Square,
             to: dest as Square,
-            promotion: "q",
+            promotion: expectedPromo,
           });
           if (!moveObj) return;
 
@@ -170,7 +178,7 @@ export default function OpeningDrillBoard({
           }
 
           cg.set({
-            fen: chess.fen(),
+            fen: activeChess.fen(),
             movable: { color: undefined, dests: new Map() },
           });
           cg.setAutoShapes(shapes);
@@ -182,6 +190,7 @@ export default function OpeningDrillBoard({
     return () => {
       cg.destroy();
       cgRef.current = null;
+      chessRef.current = null;
     };
   }, [card.node_id, card.move_uci, card.side, initialFen, lastLineMove]);
 
@@ -189,6 +198,7 @@ export default function OpeningDrillBoard({
     if (!cgRef.current) return;
     if (index === null) {
       const chess = new Chess(initialFen);
+      chessRef.current = chess;
       const turnColor = chess.turn() === "w" ? "white" : "black";
       setPreviewIdx(null);
       setStatus("prompt");
@@ -251,6 +261,7 @@ export default function OpeningDrillBoard({
   const handleRetry = () => {
     if (!cgRef.current) return;
     const chess = new Chess(initialFen);
+    chessRef.current = chess;
     const turnColor = chess.turn() === "w" ? "white" : "black";
     setStatus("prompt");
     setPlayedSan(null);
@@ -273,11 +284,12 @@ export default function OpeningDrillBoard({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (submitting) return;
+      if (submitting || e.metaKey || e.ctrlKey || e.altKey) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
       ) {
         return;
       }
@@ -483,7 +495,7 @@ export default function OpeningDrillBoard({
                 onClick={handleQuickNext}
                 style={{ padding: "6px 12px", fontSize: "0.84rem" }}
               >
-                Next Move → <span className="keycap" style={{ color: "#171208", borderColor: "rgba(0,0,0,0.2)" }}>↵</span>
+                Next Move → <span className="keycap" style={{ color: "var(--accent-ink)", background: "transparent", borderColor: "currentColor", opacity: 0.85 }}>↵</span>
               </button>
             </div>
             {card.theory_comment && (

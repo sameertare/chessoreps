@@ -120,3 +120,31 @@ test('estimateUscfRating respects rating floor and 100 minimum', () => {
   const tpr = computeTournamentPerformanceRating([1600, 1600, 1600, 1600], 2);
   assert.equal(tpr, 1600);
 });
+
+test('estimateUscfRating requires m >= 3 for bonus and never inflates rating via higher floor', () => {
+  const twoGames = estimateUscfRating({
+    isUnrated: false,
+    currentRating: 1500,
+    age: 28,
+    totalGamesPlayed: 20,
+    score: 2,
+    opponentRatings: [1800, 1850],
+    useBonusRules: true,
+    bonusMultiplier: 10,
+    ratingFloor: 0,
+  });
+  assert.equal(twoGames.bonusPoints, 0);
+
+  const highFloorLoss = estimateUscfRating({
+    isUnrated: false,
+    currentRating: 1300,
+    age: 28,
+    totalGamesPlayed: 30,
+    score: 0,
+    opponentRatings: [1200, 1250, 1300, 1350],
+    useBonusRules: true,
+    bonusMultiplier: 10,
+    ratingFloor: 1400,
+  });
+  assert.ok(highFloorLoss.postEventRating <= 1300, 'Floor above preEventRating must not grant points for losing');
+});

@@ -226,8 +226,10 @@ function detectDelimiter(lines: string[]): "tab" | "pipe" | "csv" | "spaces" {
   if (pipeCount >= 1) {
     return "pipe";
   }
-  const commaCols = sample[0]?.split(",").length ?? 0;
-  if (commaCols >= 3 && !/,\s*[A-Za-z-]+\s*$/.test(sample[0] ?? "")) {
+  const commaRows = sample.filter(
+    (l) => l.split(",").length >= 3 && l.split(/\s{2,}/).length < 3
+  ).length;
+  if (commaRows >= Math.min(2, sample.length)) {
     return "csv";
   }
   return "spaces";
@@ -562,12 +564,19 @@ export function parseTournamentTable(
     });
   }
 
-  // Build unique IDs keyed by startRank (disambiguate duplicates if needed)
+  // Build unique IDs keyed by startRank (disambiguate duplicates without collisions)
   const rankToId = new Map<number, string>();
-  const players: SwissPlayer[] = parsedRows.map((row, idx) => {
-    const uniqueRank = rankToId.has(row.startRank) ? idx + 1 : row.startRank;
+  const usedRanks = new Set<number>();
+  const players: SwissPlayer[] = parsedRows.map((row) => {
+    let uniqueRank = row.startRank;
+    while (usedRanks.has(uniqueRank)) {
+      uniqueRank += 1;
+    }
+    usedRanks.add(uniqueRank);
     const id = `p-${uniqueRank}`;
-    rankToId.set(row.startRank, id);
+    if (!rankToId.has(row.startRank)) {
+      rankToId.set(row.startRank, id);
+    }
     return {
       id,
       startRank: uniqueRank,
@@ -966,12 +975,14 @@ export function generateSwissPairings(
       }
     }
 
-    const hasBadPair = assembled.some(([a, b]) => {
-      const repeat =
-        a.player.opponentsPlayed.includes(b.player.id) ||
-        b.player.opponentsPlayed.includes(a.player.id);
-      return repeat;
-    });
+    const hasBadPair =
+      options.forbidRepeatOpponents &&
+      assembled.some(([a, b]) => {
+        const repeat =
+          a.player.opponentsPlayed.includes(b.player.id) ||
+          b.player.opponentsPlayed.includes(a.player.id);
+        return repeat;
+      });
 
     if (hasBadPair || assembled.length * 2 !== states.length) {
       const globalRes = pairWithinGroupBacktrack(states, options.forbidRepeatOpponents);

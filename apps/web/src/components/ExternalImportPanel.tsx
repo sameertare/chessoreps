@@ -19,13 +19,15 @@ interface ExternalGamePreview {
 
 interface TreeBuildResponse {
   title: string;
-  side: "white" | "black";
+  side: "white" | "black" | "both";
   filename: string;
+  games_filename?: string;
   games_count: number;
   lichess_count: number;
   chesscom_count: number;
   nodes_count: number;
   pgn: string;
+  games_pgn?: string;
   games_preview: ExternalGamePreview[];
   repertoire: {
     repertoire_id: string;
@@ -58,7 +60,7 @@ export default function ExternalImportPanel({
   const [platform, setPlatform] = useState<"both" | "lichess" | "chesscom">("both");
   const [lichessUser, setLichessUser] = useState("");
   const [chesscomUser, setChesscomUser] = useState("");
-  const [side, setSide] = useState<"white" | "black">("white");
+  const [side, setSide] = useState<"white" | "black" | "both">("white");
   const [timeControls, setTimeControls] = useState<TimeControl[]>([]);
   const [countOption, setCountOption] = useState<CountOption>("100");
   const [sinceDate, setSinceDate] = useState("");
@@ -88,7 +90,10 @@ export default function ExternalImportPanel({
     URL.revokeObjectURL(url);
   };
 
-  const handleBuild = async (saveAsRepertoire: boolean, autoDownload: boolean) => {
+  const handleBuild = async (
+    saveAsRepertoire: boolean,
+    downloadKind: "none" | "tree" | "games"
+  ) => {
     setError(null);
     setStatusNote(null);
 
@@ -98,6 +103,14 @@ export default function ExternalImportPanel({
     }
     if ((platform === "chesscom" || platform === "both") && !chesscomUser.trim()) {
       setError("Enter your Chess.com username.");
+      return;
+    }
+    if (saveAsRepertoire && side === "both") {
+      setError("Select Playing as White or Playing as Black to import a drill repertoire.");
+      return;
+    }
+    if (downloadKind === "tree" && side === "both") {
+      setError("Select White or Black to export a single-side Opening Tree, or click Download All Games (.pgn).");
       return;
     }
 
@@ -128,16 +141,32 @@ export default function ExternalImportPanel({
       const data: TreeBuildResponse = await res.json();
       setResult(data);
 
-      if (autoDownload && data.pgn) {
+      if (downloadKind === "games" && data.games_pgn) {
+        const fname = data.games_filename || data.filename.replace(/\.pgn$/, "-all-games.pgn");
+        triggerDownload(fname, data.games_pgn);
+        setStatusNote(
+          `Downloaded multi-game PGN (${fname}) containing all ${data.games_count} games — ready to upload to Game Analysis.`
+        );
+      } else if (downloadKind === "tree") {
+        if (!data.pgn) {
+          setError("Fetched games had no standard-position opening moves to build a tree.");
+          return;
+        }
         triggerDownload(data.filename, data.pgn);
-        setStatusNote(`Built combined tree from ${data.games_count} games and downloaded ${data.filename}.`);
+        setStatusNote(
+          `Built combined opening tree (${data.nodes_count} moves from ${data.games_count} games) and downloaded ${data.filename}.`
+        );
       } else if (data.repertoire) {
         setStatusNote(
           `Imported "${data.repertoire.title}" (${data.repertoire.nodes_imported} nodes, ${data.repertoire.cards_created} drill cards from ${data.games_count} games).`
         );
         await onRepertoireImported?.(data.repertoire.repertoire_id);
       } else {
-        setStatusNote(`Built combined tree with ${data.nodes_count} unique moves from ${data.games_count} games.`);
+        setStatusNote(
+          data.nodes_count > 0
+            ? `Fetched ${data.games_count} games (${data.nodes_count} unique opening tree moves).`
+            : `Fetched ${data.games_count} games across ${platform === "both" ? "Lichess & Chess.com" : platform}.`
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import error");
@@ -233,35 +262,12 @@ export default function ExternalImportPanel({
           )}
         </div>
 
-        {/* Color Switcher (White vs Black) */}
-        <div className="field-label">
-          <span>Filter Games &amp; Repertoire Side</span>
-          <div className="segmented-control">
-            <button
-              type="button"
-              className={`segmented-btn ${side === "white" ? "active" : ""}`}
-              onClick={() => setSide("white")}
-            >
-              <span>♔</span>
-              <span>Playing as White</span>
-            </button>
-            <button
-              type="button"
-              className={`segmented-btn ${side === "black" ? "active" : ""}`}
-              onClick={() => setSide("black")}
-            >
-              <span>♚</span>
-              <span>Playing as Black</span>
-            </button>
-          </div>
-        </div>
-
         {/* Time Controls: All / Bullet / Blitz / Rapid / Classical */}
         <div className="field-label">
           <span>Time Controls (multi-select)</span>
           <div
             className="segmented-control"
-            style={{ gridTemplateColumns: "repeat(5, 1fr)" }}
+            style={{ gridTemplateColumns: "repeat(auto-fit, minmax(74px, 1fr))" }}
           >
             <button
               type="button"
@@ -283,34 +289,7 @@ export default function ExternalImportPanel({
           </div>
         </div>
 
-        {/* Game Count Options: 100 / 200 / 300 / All */}
-        <div className="field-label">
-          <span>Games to Fetch</span>
-          <div
-            className="segmented-control"
-            style={{ gridTemplateColumns: "repeat(4, 1fr)" }}
-          >
-            {(
-              [
-                { id: "100", label: "100 Games" },
-                { id: "200", label: "200 Games" },
-                { id: "300", label: "300 Games" },
-                { id: "all", label: "All Games" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={`segmented-btn mono ${countOption === opt.id ? "active" : ""}`}
-                onClick={() => setCountOption(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Optional From Date, Tree Depth & Custom Title */}
+        {/* Filter Side, Games to Fetch, From Date, Tree Depth & Custom Title */}
         <div
           style={{
             display: "grid",
@@ -318,6 +297,34 @@ export default function ExternalImportPanel({
             gap: "10px",
           }}
         >
+          <label className="field-label">
+            <span>Filter Games &amp; Repertoire Side</span>
+            <select
+              className="select-input"
+              value={side}
+              disabled={loading}
+              onChange={(e) => setSide(e.target.value as "white" | "black" | "both")}
+            >
+              <option value="white">♔ Playing as White</option>
+              <option value="black">♚ Playing as Black</option>
+              <option value="both">⚔ White + Black</option>
+            </select>
+          </label>
+
+          <label className="field-label">
+            <span>Games to Fetch</span>
+            <select
+              className="select-input mono"
+              value={countOption}
+              disabled={loading}
+              onChange={(e) => setCountOption(e.target.value as CountOption)}
+            >
+              <option value="100">100 Games</option>
+              <option value="200">200 Games</option>
+              <option value="300">300 Games</option>
+              <option value="all">All Games</option>
+            </select>
+          </label>
           <label className="field-label">
             <span>From Date (optional)</span>
             <input
@@ -361,9 +368,14 @@ export default function ExternalImportPanel({
           <button
             type="button"
             className="btn-primary"
-            disabled={loading}
-            onClick={() => handleBuild(true, false)}
+            disabled={loading || side === "both"}
+            onClick={() => handleBuild(true, "none")}
             style={{ padding: "9px 15px" }}
+            title={
+              side === "both"
+                ? "Select White or Black to save a drill repertoire"
+                : "Merge games into a repertoire and create FSRS drill cards"
+            }
           >
             {loading ? "Fetching & Merging..." : "Import Combined Tree to Repertoire"}
           </button>
@@ -372,17 +384,29 @@ export default function ExternalImportPanel({
             type="button"
             className="btn-ghost accent"
             disabled={loading}
-            onClick={() => handleBuild(false, true)}
+            onClick={() => handleBuild(false, "games")}
             style={{ padding: "9px 14px" }}
+            title="Download all fetched games in one multi-game .pgn file (for Game Analysis)"
           >
-            {loading ? "Building..." : "Download Combined .pgn"}
+            {loading ? "Fetching..." : "Download All Games (.pgn)"}
+          </button>
+
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={loading || side === "both"}
+            onClick={() => handleBuild(false, "tree")}
+            style={{ padding: "9px 14px" }}
+            title="Download a 1-game merged opening tree with variations"
+          >
+            {loading ? "Building..." : "Download Opening Tree .pgn"}
           </button>
 
           <button
             type="button"
             className="btn-ghost"
             disabled={loading}
-            onClick={() => handleBuild(false, false)}
+            onClick={() => handleBuild(false, "none")}
           >
             Preview Games &amp; Tree
           </button>
@@ -410,23 +434,52 @@ export default function ExternalImportPanel({
             <div>
               <strong style={{ fontSize: "0.94rem" }}>{result.title}</strong>
               <div className="mono" style={{ fontSize: "0.74rem", color: "var(--muted)", marginTop: "2px" }}>
-                {result.games_count} games (Lichess: {result.lichess_count} · Chess.com: {result.chesscom_count}) · {result.nodes_count} unique moves
+                {result.games_count} games (Lichess: {result.lichess_count} · Chess.com: {result.chesscom_count})
+                {result.nodes_count > 0 ? ` · ${result.nodes_count} unique tree moves` : ""}
               </div>
             </div>
-            <button
-              type="button"
-              className="btn-ghost accent"
-              onClick={() => triggerDownload(result.filename, result.pgn)}
-            >
-              Download {result.filename}
-            </button>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+              {result.games_pgn && onAnalyzeGame && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                  onClick={() => onAnalyzeGame(result.games_pgn!)}
+                >
+                  Analyze All {result.games_count} Games →
+                </button>
+              )}
+              {result.games_pgn && (
+                <button
+                  type="button"
+                  className="btn-ghost accent"
+                  onClick={() =>
+                    triggerDownload(
+                      result.games_filename || result.filename.replace(/\.pgn$/, "-all-games.pgn"),
+                      result.games_pgn!
+                    )
+                  }
+                >
+                  Download All {result.games_count} Games (.pgn)
+                </button>
+              )}
+              {result.pgn && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => triggerDownload(result.filename, result.pgn)}
+                >
+                  Download Tree ({result.filename})
+                </button>
+              )}
+            </div>
           </div>
 
           <textarea
             rows={5}
             readOnly
             className="textarea-input mono"
-            value={result.pgn}
+            value={result.pgn || result.games_pgn || ""}
             style={{ fontSize: "0.76rem" }}
           />
 

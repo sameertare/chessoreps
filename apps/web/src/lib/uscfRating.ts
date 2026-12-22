@@ -145,12 +145,13 @@ export function estimateUscfRating(input: UscfEstimatorInput): UscfEstimatorResu
   const m = input.opponentRatings.length;
   const priorGames = Math.max(0, Math.round(input.totalGamesPlayed));
   const clampedScore = Math.max(0, Math.min(m, input.score));
-  const effectiveFloor = Math.max(100, Math.round(input.ratingFloor || 100));
+  const requestedFloor = Math.max(100, Math.round(input.ratingFloor || 100));
 
   const preEventRating =
     input.isUnrated || priorGames === 0
       ? computeAgeInitialRating(input.age)
       : Math.max(100, Math.round(input.currentRating));
+  const effectiveFloor = Math.min(requestedFloor, preEventRating);
 
   const nStar = computeNStar(preEventRating);
   const effectiveGamesNPrime = Math.min(priorGames, nStar);
@@ -215,11 +216,13 @@ export function estimateUscfRating(input: UscfEstimatorInput): UscfEstimatorResu
     );
   } else {
     baseChange = kFactor * scoreDiff;
-    if (input.useBonusRules) {
+    if (input.useBonusRules && m >= 3) {
       bonusPoints = Math.max(0, baseChange - bonusThreshold);
     }
     rawPost = preEventRating + baseChange + bonusPoints;
-    if (input.useBonusRules && bonusPoints > 0) {
+    if (input.useBonusRules && m < 3) {
+      notes.push("USCF Bonus rules require at least 3 games in the event (m < 3).");
+    } else if (input.useBonusRules && bonusPoints > 0) {
       notes.push(
         `USCF Bonus triggered: base gain +${baseChange.toFixed(1)} exceeded threshold ${bonusThreshold.toFixed(1)} (B=${input.bonusMultiplier}·√${mPrime}), adding +${bonusPoints.toFixed(1)} bonus pts.`
       );

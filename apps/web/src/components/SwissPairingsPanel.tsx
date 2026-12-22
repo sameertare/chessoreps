@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type BoardResult,
   type ByeType,
@@ -58,6 +58,10 @@ export default function SwissPairingsPanel() {
   const [boardResults, setBoardResults] = useState<Record<number, BoardResult>>({});
   const [roundActionError, setRoundActionError] = useState<string | null>(null);
   const [copiedNote, setCopiedNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBoardResults({});
+  }, [targetRound, accelerated, acceleratedRounds, oddByePoints, forbidRepeatOpponents, rawTable]);
 
   const parsed = useMemo(
     () => parseTournamentTable(rawTable, targetRound),
@@ -193,8 +197,13 @@ export default function SwissPairingsPanel() {
           `BYE\t${bye.player.name}\t${bye.player.rating || "-"}\t${formatScore(bye.player.score)}\t-\t-\t-\t${bye.reason}`
       ),
     ];
-    await navigator.clipboard.writeText(lines.join("\n"));
-    setCopiedNote("Copied TSV pairings to clipboard");
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedNote("Copied TSV pairings to clipboard");
+    } catch {
+      setCopiedNote("Clipboard blocked — use CSV download");
+    }
     setTimeout(() => setCopiedNote(null), 2500);
   };
 
@@ -351,7 +360,7 @@ export default function SwissPairingsPanel() {
 
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button type="button" className="btn-ghost accent" onClick={handleLoadSample}>
-              Load Sample Website Table
+              Upload Roster
             </button>
             <button
               type="button"

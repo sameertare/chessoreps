@@ -21,19 +21,43 @@ def build_children_map(nodes: list[dict[str, Any]]) -> dict[str, list[dict[str, 
     return children
 
 
+def resolve_root_fens(
+    nodes: list[dict[str, Any]],
+    preferred_start_fen: str = START_NORMALIZED_FEN,
+) -> list[str]:
+    """Return ordered root FENs for a repertoire, handling custom-FEN PGN imports."""
+    if not nodes:
+        return [preferred_start_fen]
+    parent_fens = [str(n["parent_normalized_fen"]) for n in nodes if n.get("parent_normalized_fen")]
+    child_fens = {str(n["normalized_fen"]) for n in nodes}
+    roots: list[str] = []
+    if preferred_start_fen in parent_fens:
+        roots.append(preferred_start_fen)
+    for pf in parent_fens:
+        if pf not in child_fens and pf not in roots:
+            roots.append(pf)
+    if not roots and parent_fens:
+        roots.append(parent_fens[0])
+    return roots or [preferred_start_fen]
+
+
 def build_path_to_position(
     nodes: list[dict[str, Any]],
     target_parent_fen: str | None,
     start_fen: str = START_NORMALIZED_FEN,
 ) -> list[dict[str, Any]]:
     """Find the shortest move sequence from start_fen to target_parent_fen via BFS."""
-    if not target_parent_fen or target_parent_fen == start_fen:
+    if not target_parent_fen:
+        return []
+
+    roots = resolve_root_fens(nodes, start_fen)
+    if target_parent_fen in roots:
         return []
 
     children = build_children_map(nodes)
-    visited: set[str] = {start_fen}
+    visited: set[str] = set(roots)
     parent_edge: dict[str, tuple[str, dict[str, Any]]] = {}
-    queue: deque[str] = deque([start_fen])
+    queue: deque[str] = deque(roots)
 
     while queue:
         fen = queue.popleft()
@@ -55,7 +79,8 @@ def build_path_to_position(
 
     path: list[dict[str, Any]] = []
     cursor = target_parent_fen
-    while cursor != start_fen and cursor in parent_edge:
+    root_set = set(roots)
+    while cursor not in root_set and cursor in parent_edge:
         prev_fen, edge = parent_edge[cursor]
         path.append(
             {
@@ -126,7 +151,8 @@ def order_due_cards_by_line(
                 ordered.append(due_by_id[node_id])
             dfs(edge["normalized_fen"])
 
-    dfs(start_fen)
+    for root_fen in resolve_root_fens(nodes, start_fen):
+        dfs(root_fen)
 
     for card in due_cards:
         node_id = str(card["node_id"])
@@ -178,5 +204,6 @@ def build_repertoire_tree(
             walk(edge["normalized_fen"], ply + 1, next_sans)
         active_fens.remove(fen)
 
-    walk(start_fen, 1, [])
+    for root_fen in resolve_root_fens(nodes, start_fen):
+        walk(root_fen, 1, [])
     return rows

@@ -41,10 +41,10 @@
   --board-border: rgba(229, 184, 105, 0.3);
 
   --radius-sm: 7px;
-  --radius-md: 11px;
-  --radius-lg: 14px;
-  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-board: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.2);
+  --shadow-board: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 :root[data-theme="lichess"] {
@@ -123,7 +123,7 @@
   --border-strong: rgba(167, 243, 208, 0.28);
   --text: #ecfdf5;
   --text-soft: #d1fae5;
-  --muted: #86efac;
+  --muted: #7eb39c;
 
   --accent: #34d399;
   --accent-strong: #6ee7b7;
@@ -318,11 +318,11 @@ button:disabled {
 
 /* App Shell */
 .app-shell {
-  max-width: 1340px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 18px 22px 44px;
+  padding: 16px 24px 48px;
   display: grid;
-  gap: 16px;
+  gap: 18px;
 }
 
 :root[data-layout="compact"] .app-shell {
@@ -439,24 +439,32 @@ button:disabled {
 /* Feature Navigation & Multi-Layout Shell */
 .layout-root {
   display: grid;
-  grid-template-columns: 262px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
   grid-template-areas:
     "nav main"
     "rep main";
-  gap: 20px;
+  gap: 18px 24px;
   align-items: start;
+}
+
+.layout-root.full-stage {
+  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-areas: "nav main";
+}
+
+.layout-root.full-stage .rep-rail {
+  display: none;
 }
 
 .feature-nav {
   grid-area: nav;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   padding: 8px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
 }
 
 .rep-rail {
@@ -545,13 +553,9 @@ button:disabled {
   flex-direction: row;
   flex-wrap: nowrap;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   padding: 4px 6px;
   gap: 4px;
-}
-
-:root[data-layout="topbar"] .feature-nav::-webkit-scrollbar {
-  display: none;
 }
 
 :root[data-layout="topbar"] .feature-nav-btn {
@@ -651,6 +655,7 @@ button:disabled {
 
 @media (max-width: 920px) {
   .layout-root,
+  .layout-root.full-stage,
   :root[data-layout="topbar"] .layout-root,
   :root[data-layout="compact"] .layout-root,
   :root[data-layout="ultrawide"] .layout-root {
@@ -659,6 +664,10 @@ button:disabled {
       "nav"
       "main"
       "rep";
+  }
+
+  .layout-root.full-stage .rep-rail {
+    display: none;
   }
 
   .feature-nav,
@@ -699,9 +708,8 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  padding: 18px;
+  padding: 18px 20px;
   max-width: 100%;
-  overflow: hidden;
 }
 
 .section-heading {
@@ -1204,6 +1212,12 @@ button:disabled {
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
+}
+
+.kpi-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.35;
 }
 
 .report-tabs {

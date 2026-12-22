@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
 const START_NORMALIZED_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
@@ -50,13 +50,25 @@ export default function RepertoireTreePanel({
   const [noteDraft, setNoteDraft] = useState("");
   const [savingNote, setSavingNote] = useState(false);
 
-  const [addingParentFen, setAddingParentFen] = useState<string | null>(null);
+  const [addingTarget, setAddingTarget] = useState<{
+    key: string;
+    parentFen: string;
+  } | null>(null);
   const [newMoveInput, setNewMoveInput] = useState("");
   const [newMoveNote, setNewMoveNote] = useState("");
   const [addingMove, setAddingMove] = useState(false);
 
   const [exporting, setExporting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditingNodeId(null);
+    setAddingTarget(null);
+    setNoteDraft("");
+    setNewMoveInput("");
+    setNewMoveNote("");
+    setFeedback(null);
+  }, [repertoireId]);
 
   const handleExportPgn = async () => {
     setExporting(true);
@@ -83,7 +95,7 @@ export default function RepertoireTreePanel({
   };
 
   const handleStartEditNote = (node: RepertoireTreeNode) => {
-    setAddingParentFen(null);
+    setAddingTarget(null);
     setEditingNodeId(node.node_id);
     setNoteDraft(node.theory_comment ?? "");
     setFeedback(null);
@@ -99,7 +111,10 @@ export default function RepertoireTreePanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ theory_comment: noteDraft }),
       });
-      if (!res.ok) throw new Error("Failed to update note");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail ?? "Failed to update note");
+      }
       setEditingNodeId(null);
       setFeedback("Saved theory note.");
       await onTreeChanged?.();
@@ -110,9 +125,9 @@ export default function RepertoireTreePanel({
     }
   };
 
-  const handleOpenAddMove = (parentFen: string) => {
+  const handleOpenAddMove = (key: string, parentFen: string) => {
     setEditingNodeId(null);
-    setAddingParentFen(parentFen);
+    setAddingTarget({ key, parentFen });
     setNewMoveInput("");
     setNewMoveNote("");
     setFeedback(null);
@@ -138,7 +153,7 @@ export default function RepertoireTreePanel({
         throw new Error(body.detail ?? "Failed to add move");
       }
       const created = await res.json();
-      setAddingParentFen(null);
+      setAddingTarget(null);
       setNewMoveInput("");
       setNewMoveNote("");
       setFeedback(`Added ${created.move_san}.`);
@@ -182,7 +197,14 @@ export default function RepertoireTreePanel({
           <button
             type="button"
             className="btn-ghost"
-            onClick={() => handleOpenAddMove(START_NORMALIZED_FEN)}
+            onClick={() => {
+              const rootFen =
+                nodes.find((n) => n.parent_normalized_fen === START_NORMALIZED_FEN)
+                  ?.parent_normalized_fen ??
+                nodes[0]?.parent_normalized_fen ??
+                START_NORMALIZED_FEN;
+              handleOpenAddMove("__root__", rootFen);
+            }}
             style={{ fontSize: "0.76rem" }}
           >
             + Add Root Move
@@ -205,9 +227,9 @@ export default function RepertoireTreePanel({
         </div>
       )}
 
-      {addingParentFen === START_NORMALIZED_FEN && (
+      {addingTarget?.key === "__root__" && (
         <form
-          onSubmit={(e) => handleAddMove(e, START_NORMALIZED_FEN)}
+          onSubmit={(e) => handleAddMove(e, addingTarget.parentFen)}
           style={{
             display: "grid",
             gap: "8px",
@@ -242,7 +264,7 @@ export default function RepertoireTreePanel({
             <button type="submit" className="btn-primary" disabled={addingMove} style={{ padding: "5px 12px", fontSize: "0.78rem" }}>
               {addingMove ? "Adding..." : "Add Move"}
             </button>
-            <button type="button" className="btn-ghost" onClick={() => setAddingParentFen(null)}>
+            <button type="button" className="btn-ghost" onClick={() => setAddingTarget(null)}>
               Cancel
             </button>
           </div>
@@ -258,7 +280,7 @@ export default function RepertoireTreePanel({
           {nodes.map((node) => {
             const indentPx = Math.min((node.ply - 1) * 14, 140);
             const isEditing = editingNodeId === node.node_id;
-            const isAddingChild = addingParentFen === node.normalized_fen;
+            const isAddingChild = addingTarget?.key === node.node_id;
             return (
               <div
                 key={node.node_id}
@@ -312,7 +334,7 @@ export default function RepertoireTreePanel({
                       type="button"
                       className="btn-ghost"
                       style={{ padding: "3px 7px", fontSize: "0.71rem" }}
-                      onClick={() => handleOpenAddMove(node.normalized_fen)}
+                      onClick={() => handleOpenAddMove(node.node_id, node.normalized_fen)}
                     >
                       + Reply
                     </button>
@@ -380,7 +402,7 @@ export default function RepertoireTreePanel({
                       <button type="submit" className="btn-primary" disabled={addingMove} style={{ padding: "4px 10px", fontSize: "0.75rem" }}>
                         {addingMove ? "Adding..." : "Add Reply"}
                       </button>
-                      <button type="button" className="btn-ghost" onClick={() => setAddingParentFen(null)} style={{ fontSize: "0.75rem" }}>
+                      <button type="button" className="btn-ghost" onClick={() => setAddingTarget(null)} style={{ fontSize: "0.75rem" }}>
                         Cancel
                       </button>
                     </div>

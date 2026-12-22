@@ -72,6 +72,12 @@ def parse_lichess_ndjson(
         if not line.strip():
             continue
         item = json.loads(line)
+        variant = str(item.get("variant") or "standard").lower()
+        if variant != "standard":
+            continue
+        status = str(item.get("status") or "").lower()
+        if status in ("aborted", "nostart"):
+            continue
         speed = str(item.get("speed") or "").lower()
         if time_controls is not None and speed not in time_controls:
             continue
@@ -84,7 +90,14 @@ def parse_lichess_ndjson(
         w_name = (w.get("user") or {}).get("name") or ("Stockfish" if w.get("aiLevel") else "White")
         b_name = (b.get("user") or {}).get("name") or ("Stockfish" if b.get("aiLevel") else "Black")
         winner = item.get("winner")
-        result = "1-0" if winner == "white" else "0-1" if winner == "black" else "1/2-1/2"
+        if winner == "white":
+            result = "1-0"
+        elif winner == "black":
+            result = "0-1"
+        elif status in ("draw", "stalemate", "insufficientmaterial", "50moverule", "threefoldrepetition", ""):
+            result = "1/2-1/2"
+        else:
+            result = "*"
         created_ms = item.get("createdAt")
         played_at = (
             datetime.fromtimestamp(created_ms / 1000.0, tz=timezone.utc).isoformat()
@@ -132,6 +145,9 @@ def parse_chesscom_archive(
     target_user = username.strip().lower() if username else None
 
     for item in reversed(raw_games):
+        rules = str(item.get("rules") or "chess").lower()
+        if rules != "chess":
+            continue
         pgn = item.get("pgn")
         if not pgn:
             continue
@@ -151,12 +167,16 @@ def parse_chesscom_archive(
         if side == "black" and target_user and b_user.lower() != target_user:
             continue
 
-        if w.get("result") == "win":
+        w_res = str(w.get("result") or "").lower()
+        b_res = str(b.get("result") or "").lower()
+        if w_res == "win":
             result = "1-0"
-        elif b.get("result") == "win":
+        elif b_res == "win":
             result = "0-1"
-        else:
+        elif w_res in ("agreed", "stalemate", "insufficient", "50move", "repetition", "timevsinsufficient", ""):
             result = "1/2-1/2"
+        else:
+            result = "*"
 
         played_at = (
             datetime.fromtimestamp(end_time, tz=timezone.utc).isoformat()
@@ -412,3 +432,37 @@ def build_combined_pgn_tree(
 
     pgn_str = export_nodes_to_pgn(title, side, node_dicts) if node_dicts else ""
     return pgn_str, edges
+
+
+def build_multi_game_pgn(games: list[dict[str, Any]]) -> str:
+    """Combine individual fetched games into a valid multi-game PGN for Game Analysis."""
+    chunks: list[str] = []
+    for idx, g in enumerate(games, start=1):
+        raw = str(g.get("pgn") or "").lstrip("\ufeff").replace("\r\n", "\n").strip()
+        if not raw:
+            continue
+
+        # Ensure each game starts with an [Event "..."] tag so PGN splitters never merge games
+        has_event_tag = bool(re.search(r'^\[Event\s+"', raw, flags=re.MULTILINE))
+        if not has_event_tag:
+            platform_label = "Lichess" if g.get("platform") == "lichess" else "Chess.com"
+            white = str(g.get("white") or "White").replace('"', "'")
+            black = str(g.get("black") or "Black").replace('"', "'")
+            result = str(g.get("result") or "*").replace('"', "'")
+            opening = str(g.get("opening") or "").replace('"', "'")
+            header_lines = [
+                f'[Event "{platform_label} Game {idx}"]',
+                f'[Site "{platform_label}"]',
+                f'[White "{white}"]',
+                f'[Black "{black}"]',
+                f'[Result "{result}"]',
+            ]
+            if opening:
+                header_lines.append(f'[Opening "{opening}"]')
+            has_any_tags = raw.startswith("[")
+            sep = "\n" if has_any_tags else "\n\n"
+            raw = "\n".join(header_lines) + sep + raw
+
+        chunks.append(raw)
+    return "\n\n".join(chunks)
+

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
 interface AnalyticsSummary {
@@ -48,11 +48,13 @@ interface AnalyticsResponse {
 
 interface AnalyticsPanelProps {
   selectedRepId: string | null;
+  refreshKey?: number;
   onDrillNode?: (repertoireId: string, nodeId: string) => void;
 }
 
 export default function AnalyticsPanel({
   selectedRepId,
+  refreshKey = 0,
   onDrillNode,
 }: AnalyticsPanelProps) {
   const [scopeSelected, setScopeSelected] = useState(false);
@@ -61,6 +63,14 @@ export default function AnalyticsPanel({
   const [indexing, setIndexing] = useState(false);
   const [indexMessage, setIndexMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const fetchAnalytics = useCallback(async () => {
     setLoading(true);
@@ -81,14 +91,14 @@ export default function AnalyticsPanel({
 
   useEffect(() => {
     fetchAnalytics();
-  }, [fetchAnalytics]);
+  }, [fetchAnalytics, refreshKey]);
 
   const handleBackfillIndex = async () => {
     setIndexing(true);
     setIndexMessage(null);
     let totalIndexed = 0;
     try {
-      while (true) {
+      while (mountedRef.current) {
         const res = await apiFetch("/api/repertoires/index-embeddings", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -100,6 +110,7 @@ export default function AnalyticsPanel({
         });
         if (!res.ok) throw new Error("Backfill failed");
         const json = await res.json();
+        if (!mountedRef.current) break;
         totalIndexed += json.indexed_nodes ?? 0;
         setIndexMessage(
           `Indexed ${totalIndexed} Maia-2 neural embeddings (${json.remaining ?? 0} remaining)...`
@@ -112,9 +123,13 @@ export default function AnalyticsPanel({
         }
       }
     } catch (err) {
-      setIndexMessage(err instanceof Error ? err.message : "Index error");
+      if (mountedRef.current) {
+        setIndexMessage(err instanceof Error ? err.message : "Index error");
+      }
     } finally {
-      setIndexing(false);
+      if (mountedRef.current) {
+        setIndexing(false);
+      }
     }
   };
 
@@ -128,8 +143,21 @@ export default function AnalyticsPanel({
 
   if (error) {
     return (
-      <div className="surface-card" style={{ padding: "24px", color: "var(--bad)" }}>
-        {error}
+      <div
+        className="surface-card"
+        style={{
+          padding: "20px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          color: "var(--bad)",
+        }}
+      >
+        <span>{error}</span>
+        <button type="button" className="btn-ghost" onClick={fetchAnalytics}>
+          Retry
+        </button>
       </div>
     );
   }

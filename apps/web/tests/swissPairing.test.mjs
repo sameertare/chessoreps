@@ -168,3 +168,19 @@ test("applyRoundResults updates scores, colors, byes, and produces clean Round 2
     assert.equal(board.isRepeatOpponent, false);
   }
 });
+
+test("parseTournamentTable handles CSV with title row and disambiguates duplicate startRank", () => {
+  const csvWithTitle = [
+    "Winter Classic Section A",
+    "Rk,Name,Rtg,Pts,Bye",
+    "1,Alpha Player,2200,1.0,-",
+    "1,Beta Player,2100,1.0,-",
+    "2,Gamma Player,2000,0.5,R2",
+  ].join("\n");
+
+  const parsed = parseTournamentTable(csvWithTitle, 2);
+  assert.equal(parsed.columns.delimiter, "csv");
+  assert.equal(parsed.players.length, 3);
+  const ids = new Set(parsed.players.map((p) => p.id));
+  assert.equal(ids.size, 3);
+});

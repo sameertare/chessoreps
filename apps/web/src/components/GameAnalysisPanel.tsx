@@ -27,7 +27,6 @@ import {
   computeMoveCpLoss,
   evalToWhiteWinPercent,
   parseMultiGamePgn,
-  SAMPLE_GAME_PGN,
   summarizeAnalyzedGame,
   summarizeStudyAnalysis,
   uciPvToSanSteps,
@@ -139,7 +138,7 @@ export default function GameAnalysisPanel({
   });
   const [elo, setElo] = useState<MaiaEloBucket>(1500);
 
-  const [pgnText, setPgnText] = useState<string>(SAMPLE_GAME_PGN);
+  const [pgnText, setPgnText] = useState<string>("");
   const [depth, setDepth] = useState<number>(10);
   const [orientation, setOrientation] = useState<"white" | "black">(selectedRepSide);
   const [showPgnEditor, setShowPgnEditor] = useState<boolean>(true);
@@ -171,9 +170,16 @@ export default function GameAnalysisPanel({
 
   const [savingToRep, setSavingToRep] = useState(false);
   const [saveRepMsg, setSaveRepMsg] = useState<string | null>(null);
+  const activeMaiaQueryRef = useRef<{ fen: string; elo: MaiaEloBucket } | null>(null);
+  const coachReqIdRef = useRef(0);
 
   useEffect(() => {
     if (externalPgn?.pgn) {
+      runIdRef.current += 1;
+      pendingEvalRef.current = null;
+      sfWorkerRef.current?.postMessage({ type: "stop" });
+      setAnalyzing(false);
+      setProgress(null);
       setPgnText(externalPgn.pgn);
       setShowPgnEditor(true);
       setAnalyzedGames([]);
@@ -192,8 +198,12 @@ export default function GameAnalysisPanel({
   const parsedPreview = useMemo(() => {
     if (!pgnText.trim()) return { games: [], skipped: [], parseError: null as string | null };
     try {
-      const res = parseMultiGamePgn(pgnText);
-      return { ...res, parseError: null as string | null };
+    const res = parseMultiGamePgn(pgnText);
+      const parseError =
+        res.games.length === 0 && res.skipped.length > 0
+          ? res.skipped[0].reason || "No playable chess moves found in PGN."
+          : null;
+      return { ...res, parseError };
     } catch (err) {
       return {
         games: [],
@@ -250,6 +260,14 @@ export default function GameAnalysisPanel({
           maiaMessage: msg.message,
         }));
       } else if (msg.type === "predictions") {
+        const expected = activeMaiaQueryRef.current;
+        if (
+          !expected ||
+          (msg.fen && msg.fen !== expected.fen) ||
+          (msg.elo && msg.elo !== expected.elo)
+        ) {
+          return;
+        }
         setMaiaPredictions(msg.predictions ?? []);
         setMaiaWinProb(
           typeof msg.sideToMoveWinProb === "number" ? msg.sideToMoveWinProb : null
@@ -443,9 +461,7 @@ export default function GameAnalysisPanel({
       return;
     }
 
-    const targets = singleOnly
-      ? [parsedMulti.games[Math.min(activeGameIdx, parsedMulti.games.length - 1)]]
-      : parsedMulti.games;
+    const targets = singleOnly ? [parsedMulti.games[0]] : parsedMulti.games;
 
     const myRunId = ++runIdRef.current;
     setAnalyzing(true);
@@ -547,25 +563,31 @@ export default function GameAnalysisPanel({
     setMaiaPredictions([]);
     setMaiaWinProb(null);
     if (!activeMove) {
+      activeMaiaQueryRef.current = null;
       setLegalMoveCount(0);
       return;
     }
     try {
-      const chess = new Chess(cleanCastlingFen(activeMove.fenBefore));
+      const cleanFen = cleanCastlingFen(activeMove.fenBefore);
+      const chess = new Chess(cleanFen);
       const legalMoves = chess.moves({ verbose: true }).map((m) => ({
         uci: `${m.from}${m.to}${m.promotion ?? ""}`,
         san: m.san,
       }));
       setLegalMoveCount(legalMoves.length);
       if (engineStatus.maia === "ready" && maiaWorkerRef.current && legalMoves.length > 0) {
+        activeMaiaQueryRef.current = { fen: cleanFen, elo };
         maiaWorkerRef.current.postMessage({
           type: "analyze",
-          fen: cleanCastlingFen(activeMove.fenBefore),
+          fen: cleanFen,
           elo,
           legalMoves,
         });
+      } else {
+        activeMaiaQueryRef.current = null;
       }
     } catch {
+      activeMaiaQueryRef.current = null;
       setLegalMoveCount(0);
     }
   }, [activeMove, elo, engineStatus.maia]);
@@ -646,11 +668,13 @@ export default function GameAnalysisPanel({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!isActiveTab || analyzedMoves.length === 0) return;
+      if (!isActiveTab || reportTab !== "board" || analyzedMoves.length === 0) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
       ) {
         return;
       }
@@ -664,7 +688,7 @@ export default function GameAnalysisPanel({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [analyzedMoves.length, isActiveTab]);
+  }, [analyzedMoves.length, isActiveTab, reportTab]);
 
   const jumpToMoment = (moment: PhaseMoment) => {
     const gPos = analyzedGames.findIndex((g) => g.index === moment.gameIndex);
@@ -706,6 +730,7 @@ export default function GameAnalysisPanel({
 
   const handleExplainMove = async (forceRefresh = false) => {
     if (!activeMove) return;
+    const myCoachReqId = ++coachReqIdRef.current;
     setCoachLoading(true);
     setCoachError(null);
     try {
@@ -741,11 +766,17 @@ export default function GameAnalysisPanel({
         throw new Error(body.detail ?? "Failed to explain move");
       }
       const json: PositionCoachingResponse = await res.json();
-      setCoachData(json);
+      if (coachReqIdRef.current === myCoachReqId) {
+        setCoachData(json);
+      }
     } catch (err) {
-      setCoachError(err instanceof Error ? err.message : "Explain move error");
+      if (coachReqIdRef.current === myCoachReqId) {
+        setCoachError(err instanceof Error ? err.message : "Explain move error");
+      }
     } finally {
-      setCoachLoading(false);
+      if (coachReqIdRef.current === myCoachReqId) {
+        setCoachLoading(false);
+      }
     }
   };
 
@@ -901,14 +932,6 @@ export default function GameAnalysisPanel({
 
           {(!analyzedGames.length || showPgnEditor) && !analyzing && (
             <>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setPgnText(SAMPLE_GAME_PGN)}
-              >
-                Load Sample
-              </button>
-
               <label className="btn-ghost" style={{ display: "inline-flex", alignItems: "center" }}>
                 <span>Upload .pgn</span>
                 <input
@@ -1028,8 +1051,13 @@ export default function GameAnalysisPanel({
                     className="btn-ghost"
                     style={{ padding: "4px 9px", fontSize: "0.74rem" }}
                     onClick={async () => {
-                      await navigator.clipboard.writeText(markdownReport.markdown);
-                      setMarkdownCopiedNote("Copied Markdown");
+                      try {
+                        if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+                        await navigator.clipboard.writeText(markdownReport.markdown);
+                        setMarkdownCopiedNote("Copied Markdown");
+                      } catch {
+                        setMarkdownCopiedNote("Clipboard blocked — use Export .md");
+                      }
                       setTimeout(() => setMarkdownCopiedNote(null), 2500);
                     }}
                     title="Copy full Markdown findings to clipboard"
@@ -1697,6 +1725,11 @@ export default function GameAnalysisPanel({
           )}
 
           {/* Training Opportunities, How-to-Fix Guides & Sparring Study Builder */}
+          {reportTab === "training" && studyReport.trainingOpportunities.length === 0 && (!trainingStudy || trainingStudy.chaptersCount === 0) && (
+            <div style={{ padding: "24px", textAlign: "center", color: "var(--muted)", fontSize: "0.86rem" }}>
+              No major training opportunities or mistakes flagged for this selection.
+            </div>
+          )}
           {reportTab === "training" && (studyReport.trainingOpportunities.length > 0 || (trainingStudy && trainingStudy.chaptersCount > 0)) && (
             <div style={{ display: "grid", gap: "10px" }}>
               <div
@@ -1749,8 +1782,13 @@ export default function GameAnalysisPanel({
                       className="btn-ghost"
                       style={{ padding: "5px 9px", fontSize: "0.74rem" }}
                       onClick={async () => {
-                        await navigator.clipboard.writeText(trainingStudy.pgn);
-                        setStudyCopiedNote("Copied Study PGN (ready for Lichess Study Import)");
+                        try {
+                          if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+                          await navigator.clipboard.writeText(trainingStudy.pgn);
+                          setStudyCopiedNote("Copied Study PGN (ready for Lichess Study Import)");
+                        } catch {
+                          setStudyCopiedNote("Clipboard blocked — use Download Sparring Study");
+                        }
                         setTimeout(() => setStudyCopiedNote(null), 3000);
                       }}
                     >
@@ -1832,6 +1870,11 @@ export default function GameAnalysisPanel({
               )}
 
               <div style={{ display: "grid", gap: "8px" }}>
+                {saveRepMsg && (
+                  <div className="badge due" style={{ width: "fit-content", fontSize: "0.74rem" }}>
+                    {saveRepMsg}
+                  </div>
+                )}
                 {studyReport.trainingOpportunities.map((opp) => (
                   <div
                     key={opp.id}

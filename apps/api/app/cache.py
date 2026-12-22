@@ -23,8 +23,8 @@ def _encode_resp_command(*parts: str) -> bytes:
 
 async def _read_resp_reply(reader: asyncio.StreamReader) -> Any:
     line = await reader.readline()
-    if not line:
-        raise EOFError("Redis closed connection")
+    if not line or not line.endswith(b"\r\n"):
+        raise EOFError("Redis closed connection or returned truncated reply")
     prefix = line[:1]
     payload = line[1:-2]
 

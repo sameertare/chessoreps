@@ -142,6 +142,7 @@ async function analyzePosition(
 
     self.postMessage({
       type: "predictions",
+      fen,
       elo,
       predictions,
       sideToMoveWinProb,

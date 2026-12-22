@@ -4,17 +4,15 @@ import { useMemo, useState } from "react";
 import {
   computeAgeInitialRating,
   estimateUscfRating,
-  parseOpponentRatingsInput,
 } from "@/lib/uscfRating";
 
 interface PresetScenario {
   label: string;
-  isUnrated: boolean;
   currentRating: string;
   age: string;
   totalGamesPlayed: string;
   score: string;
-  opponentRatingsText: string;
+  opponentRatings: string[];
   useBonusRules: boolean;
   bonusMultiplier: 10 | 12 | 14;
   ratingFloor: string;
@@ -23,36 +21,22 @@ interface PresetScenario {
 const PRESET_SCENARIOS: PresetScenario[] = [
   {
     label: "Established + Bonus",
-    isUnrated: false,
     currentRating: "1520",
     age: "28",
     totalGamesPlayed: "45",
     score: "4.5",
-    opponentRatingsText: "1640, 1710, 1755, 1810, 1690",
+    opponentRatings: ["1640", "1710", "1755", "1810", "1690"],
     useBonusRules: true,
     bonusMultiplier: 10,
     ratingFloor: "1400",
   },
   {
-    label: "Unrated Junior (Age 14)",
-    isUnrated: true,
-    currentRating: "0",
-    age: "14",
-    totalGamesPlayed: "0",
-    score: "3.0",
-    opponentRatingsText: "1180, 1320, 1410, 1290",
-    useBonusRules: true,
-    bonusMultiplier: 10,
-    ratingFloor: "0",
-  },
-  {
     label: "Provisional (6 Games)",
-    isUnrated: false,
     currentRating: "1260",
     age: "22",
     totalGamesPlayed: "6",
     score: "3.5",
-    opponentRatingsText: "1390\n1480\n1520\n1440",
+    opponentRatings: ["1390", "1480", "1520", "1440"],
     useBonusRules: true,
     bonusMultiplier: 10,
     ratingFloor: "0",
@@ -60,22 +44,57 @@ const PRESET_SCENARIOS: PresetScenario[] = [
 ];
 
 export default function UscfEstimatorPanel() {
-  const [isUnrated, setIsUnrated] = useState(false);
   const [currentRatingText, setCurrentRatingText] = useState("1520");
   const [ageText, setAgeText] = useState("28");
   const [totalGamesText, setTotalGamesText] = useState("45");
   const [scoreText, setScoreText] = useState("3.5");
-  const [opponentRatingsText, setOpponentRatingsText] = useState(
-    "1480, 1560, 1630, 1710, 1590"
-  );
+  const [roundsCount, setRoundsCount] = useState(5);
+  const [opponentInputs, setOpponentInputs] = useState<string[]>([
+    "1480",
+    "1560",
+    "1630",
+    "1710",
+    "1590",
+  ]);
   const [useBonusRules, setUseBonusRules] = useState(true);
   const [bonusMultiplier, setBonusMultiplier] = useState<10 | 12 | 14>(10);
   const [ratingFloorText, setRatingFloorText] = useState("0");
 
-  const parsedOpponents = useMemo(
-    () => parseOpponentRatingsInput(opponentRatingsText),
-    [opponentRatingsText]
-  );
+  const handleRoundsChange = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) {
+      setRoundsCount(1);
+      setOpponentInputs((prev) => [prev[0] ?? ""]);
+      return;
+    }
+    const clamped = Math.max(1, Math.min(20, parsed));
+    setRoundsCount(clamped);
+    setOpponentInputs((prev) => {
+      if (clamped === prev.length) return prev;
+      if (clamped < prev.length) return prev.slice(0, clamped);
+      return [...prev, ...Array(clamped - prev.length).fill("")];
+    });
+  };
+
+  const handleOpponentChange = (idx: number, value: string) => {
+    setOpponentInputs((prev) => prev.map((item, i) => (i === idx ? value : item)));
+  };
+
+  const parsedOpponents = useMemo(() => {
+    const ratings: number[] = [];
+    const invalidRounds: number[] = [];
+    opponentInputs.forEach((raw, idx) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return;
+      const num = Number(trimmed);
+      if (Number.isFinite(num) && num >= 100 && num <= 3500) {
+        ratings.push(Math.round(num));
+      } else {
+        invalidRounds.push(idx + 1);
+      }
+    });
+    return { ratings, invalidRounds };
+  }, [opponentInputs]);
 
   const numericAge = useMemo(() => {
     const val = Number(ageText);
@@ -93,10 +112,9 @@ export default function UscfEstimatorPanel() {
   }, [currentRatingText]);
 
   const numericGamesPlayed = useMemo(() => {
-    if (isUnrated) return 0;
     const val = Number(totalGamesText);
     return Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
-  }, [isUnrated, totalGamesText]);
+  }, [totalGamesText]);
 
   const numericScore = useMemo(() => {
     const val = Number(scoreText);
@@ -111,7 +129,7 @@ export default function UscfEstimatorPanel() {
   const result = useMemo(() => {
     if (parsedOpponents.ratings.length === 0) return null;
     return estimateUscfRating({
-      isUnrated,
+      isUnrated: false,
       currentRating: numericCurrentRating,
       age: numericAge,
       totalGamesPlayed: numericGamesPlayed,
@@ -122,7 +140,6 @@ export default function UscfEstimatorPanel() {
       ratingFloor: numericFloor,
     });
   }, [
-    isUnrated,
     numericCurrentRating,
     numericAge,
     numericGamesPlayed,
@@ -134,24 +151,24 @@ export default function UscfEstimatorPanel() {
   ]);
 
   const applyPreset = (preset: PresetScenario) => {
-    setIsUnrated(preset.isUnrated);
     setCurrentRatingText(preset.currentRating);
     setAgeText(preset.age);
     setTotalGamesText(preset.totalGamesPlayed);
     setScoreText(preset.score);
-    setOpponentRatingsText(preset.opponentRatingsText);
+    setRoundsCount(preset.opponentRatings.length);
+    setOpponentInputs(preset.opponentRatings);
     setUseBonusRules(preset.useBonusRules);
     setBonusMultiplier(preset.bonusMultiplier);
     setRatingFloorText(preset.ratingFloor);
   };
 
   const resetInputs = () => {
-    setIsUnrated(false);
     setCurrentRatingText("1500");
     setAgeText("26");
     setTotalGamesText("25");
     setScoreText("2.5");
-    setOpponentRatingsText("");
+    setRoundsCount(5);
+    setOpponentInputs(["", "", "", "", ""]);
     setUseBonusRules(true);
     setBonusMultiplier(10);
     setRatingFloorText("0");
@@ -243,24 +260,6 @@ export default function UscfEstimatorPanel() {
         <section className="surface-card" style={{ display: "grid", gap: "14px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
             <span className="section-heading">Player &amp; Tournament Inputs</span>
-            <div className="segmented-control" style={{ width: "auto" }}>
-              <button
-                type="button"
-                className={`segmented-btn ${!isUnrated ? "active" : ""}`}
-                style={{ padding: "5px 12px", fontSize: "0.78rem" }}
-                onClick={() => setIsUnrated(false)}
-              >
-                Rated
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${isUnrated ? "active" : ""}`}
-                style={{ padding: "5px 12px", fontSize: "0.78rem" }}
-                onClick={() => setIsUnrated(true)}
-              >
-                Unrated
-              </button>
-            </div>
           </div>
 
           <div
@@ -272,15 +271,15 @@ export default function UscfEstimatorPanel() {
           >
             <label style={{ display: "grid", gap: "5px" }}>
               <span className="field-label">
-                {isUnrated ? "Age-Seeded Rating" : "Current USCF Rating"}
+                {numericGamesPlayed === 0 ? "Age-Seeded Rating" : "Current USCF Rating"}
               </span>
               <input
                 type="number"
                 className="text-input mono"
                 min={100}
                 max={3200}
-                disabled={isUnrated}
-                value={isUnrated ? String(ageSeedRating) : currentRatingText}
+                disabled={numericGamesPlayed === 0}
+                value={numericGamesPlayed === 0 ? String(ageSeedRating) : currentRatingText}
                 onChange={(e) => setCurrentRatingText(e.target.value)}
               />
             </label>
@@ -304,8 +303,7 @@ export default function UscfEstimatorPanel() {
                 className="text-input mono"
                 min={0}
                 max={5000}
-                disabled={isUnrated}
-                value={isUnrated ? "0" : totalGamesText}
+                value={totalGamesText}
                 onChange={(e) => setTotalGamesText(e.target.value)}
               />
             </label>
@@ -324,49 +322,55 @@ export default function UscfEstimatorPanel() {
             </label>
           </div>
 
-          {isUnrated && (
-            <div
-              style={{
-                padding: "8px 10px",
-                borderRadius: "8px",
-                border: "1px solid var(--border)",
-                background: "var(--surface-2)",
-                fontSize: "0.79rem",
-                color: "var(--muted)",
-              }}
-            >
-              Unrated initial estimate uses <strong className="mono">50 × Age</strong> capped at{" "}
-              <strong className="mono">1300</strong> (min <strong className="mono">100</strong>):{" "}
-              <strong className="mono" style={{ color: "var(--text)" }}>
-                {ageSeedRating}
-              </strong>
-              .
-            </div>
-          )}
-
-          {/* Opponent Ratings Box */}
-          <div style={{ display: "grid", gap: "6px" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-              <label htmlFor="uscf-opponents-box" className="field-label">
-                Opponent Ratings Entry Box
+          {/* Rounds & Individual Opponent Ratings */}
+          <div style={{ display: "grid", gap: "10px" }}>
+            <div style={{ display: "flex", alignItems: "end", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+              <label style={{ display: "grid", gap: "5px", width: "130px" }}>
+                <span className="field-label">Rounds (1–20)</span>
+                <input
+                  type="number"
+                  className="text-input mono"
+                  min={1}
+                  max={20}
+                  value={roundsCount}
+                  onChange={(e) => handleRoundsChange(e.target.value)}
+                />
               </label>
-              <span className="badge mono">
-                {parsedOpponents.ratings.length}{" "}
-                {parsedOpponents.ratings.length === 1 ? "opponent" : "opponents"}
+              <span className="badge mono" style={{ marginBottom: "6px" }}>
+                {parsedOpponents.ratings.length} / {roundsCount} valid{" "}
+                {parsedOpponents.ratings.length === 1 ? "rating" : "ratings"}
               </span>
             </div>
-            <textarea
-              id="uscf-opponents-box"
-              className="textarea-input mono"
-              rows={4}
-              placeholder="Enter opponent USCF ratings separated by commas, spaces, or newlines (e.g. 1520, 1645, 1710, 1490)"
-              value={opponentRatingsText}
-              onChange={(e) => setOpponentRatingsText(e.target.value)}
-            />
-            {parsedOpponents.ignoredTokens.length > 0 && (
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))",
+                gap: "8px",
+              }}
+            >
+              {opponentInputs.map((val, idx) => (
+                <label key={idx} style={{ display: "grid", gap: "4px" }}>
+                  <span className="field-label" style={{ fontSize: "0.74rem" }}>
+                    Round {idx + 1}
+                  </span>
+                  <input
+                    type="number"
+                    className="text-input mono"
+                    min={100}
+                    max={3500}
+                    placeholder="e.g. 1520"
+                    value={val}
+                    onChange={(e) => handleOpponentChange(idx, e.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+
+            {parsedOpponents.invalidRounds.length > 0 && (
               <span style={{ fontSize: "0.76rem", color: "var(--warn)" }}>
-                Ignored invalid entries (valid range 100–3500):{" "}
-                <span className="mono">{parsedOpponents.ignoredTokens.join(", ")}</span>
+                Invalid rating (valid range 100–3500) in Round{" "}
+                <span className="mono">{parsedOpponents.invalidRounds.join(", ")}</span>.
               </span>
             )}
             {scoreOutOfRange && (
@@ -493,7 +497,9 @@ export default function UscfEstimatorPanel() {
                   </div>
                   <div className="kpi-sub">
                     Expected <span className="mono">{result.expectedScore.toFixed(2)}</span> ·{" "}
-                    Threshold <span className="mono">{result.bonusThreshold.toFixed(1)}</span>
+                    {result.formulaUsed === "standard"
+                      ? `Threshold ${result.bonusThreshold.toFixed(1)}`
+                      : "Special Formula (no bonus)"}
                   </div>
                 </div>
               </div>
@@ -521,7 +527,7 @@ export default function UscfEstimatorPanel() {
                     style={{
                       padding: "8px 10px",
                       borderRadius: "8px",
-                      background: "var(--surface-2)",
+                      background: "var(--bg-inset)",
                       border: "1px solid var(--border)",
                     }}
                   >
@@ -537,7 +543,7 @@ export default function UscfEstimatorPanel() {
                     style={{
                       padding: "8px 10px",
                       borderRadius: "8px",
-                      background: "var(--surface-2)",
+                      background: "var(--bg-inset)",
                       border: "1px solid var(--border)",
                     }}
                   >
@@ -553,7 +559,7 @@ export default function UscfEstimatorPanel() {
                     style={{
                       padding: "8px 10px",
                       borderRadius: "8px",
-                      background: "var(--surface-2)",
+                      background: "var(--bg-inset)",
                       border: "1px solid var(--border)",
                     }}
                   >

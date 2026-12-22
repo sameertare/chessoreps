@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { MaiaEloBucket } from "@/lib/chessTensor";
 import type { MaiaMovePrediction, StockfishEval } from "@/lib/engines";
@@ -54,13 +54,17 @@ export default function CoachingPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<CoachingResponse | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
+    requestIdRef.current += 1;
     setData(null);
     setError(null);
+    setLoading(false);
   }, [nodeId]);
 
   const handleExplain = async (forceRefresh = false) => {
+    const myRequestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -91,11 +95,17 @@ export default function CoachingPanel({
         throw new Error(body.detail ?? "Failed to generate coaching");
       }
       const json: CoachingResponse = await res.json();
-      setData(json);
+      if (requestIdRef.current === myRequestId) {
+        setData(json);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Coaching error");
+      if (requestIdRef.current === myRequestId) {
+        setError(err instanceof Error ? err.message : "Coaching error");
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === myRequestId) {
+        setLoading(false);
+      }
     }
   };
 
