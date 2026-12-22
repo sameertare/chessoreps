@@ -10,6 +10,5 @@ next-env.d.ts
 .DS_Store
 .tools/
 apps/web/public/engines/*.wasm
-apps/web/public/engines/*.onnx
 apps/web/public/engines/stockfish-*.js
 apps/web/public/engines/ort/
