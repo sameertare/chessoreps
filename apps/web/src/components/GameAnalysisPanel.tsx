@@ -1108,6 +1108,23 @@ export default function GameAnalysisPanel({
             {error ?? parsedPreview.parseError}
           </div>
         )}
+
+        {!analyzing && analysisEngine === "lc0" && !activeEngineReady && (
+          <div
+            style={{
+              fontSize: "0.78rem",
+              color: "var(--muted)",
+              background: "var(--bg-inset)",
+              border: "1px solid var(--border)",
+              borderRadius: "8px",
+              padding: "8px 10px",
+            }}
+          >
+            <strong style={{ color: "var(--text)" }}>Leela Chess Zero (Lc0) weights required:</strong>{" "}
+            {engineStatus.lc0Message ??
+              "No lc0.onnx network is loaded yet. Click \"Load Lc0 .onnx\" above to pick a converted .onnx file, or place lc0.onnx in apps/web/public/engines/."}
+          </div>
+        )}
       </div>
 
       {/* Multi-Game / Study Pattern & Phase Summary Dashboard */}
