@@ -294,6 +294,36 @@ export interface StudyAnalysisReport {
   trainingOpportunities: TrainingOpportunity[];
 }
 
+export interface ExecutiveSummaryResource {
+  label: string;
+  url: string;
+  issues: string[];
+  actionTip: string;
+}
+
+export interface ExecutiveSummaryGameFinding {
+  gameIndex: number;
+  title: string;
+  opponentName: string;
+  sideLabel: string;
+  resultDisplay: string;
+  opening: string;
+  accuracy: number | null;
+  blunders: number;
+  mistakes: number;
+  inaccuracies: number;
+  finding: string;
+}
+
+export interface ExecutiveSummary {
+  headline: string;
+  keyFindings: string[];
+  strengths: string[];
+  priorityIssues: string[];
+  gameFindings: ExecutiveSummaryGameFinding[];
+  resources: ExecutiveSummaryResource[];
+}
+
 export const SAMPLE_GAME_PGN = `[Event "Caro-Kann Practice Game"]
 [White "Opponent"]
 [Black "Player"]
@@ -1802,6 +1832,178 @@ function mdEscCell(text: string): string {
   return String(text ?? "").replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ").trim();
 }
 
+export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSummary {
+  const phaseKeys: GamePhase[] = ["opening", "middlegame", "endgame"];
+  const scoredPhases = phaseKeys
+    .map((key) => ({
+      key,
+      label: key[0].toUpperCase() + key.slice(1),
+      data: report.phaseBreakdown[key],
+    }))
+    .filter((p) => p.data.movesCount > 0 && p.data.accuracy !== null);
+
+  const sortedByAcc = [...scoredPhases].sort(
+    (a, b) => (b.data.accuracy ?? 0) - (a.data.accuracy ?? 0)
+  );
+  const strongestPhase = sortedByAcc[0] ?? null;
+  const weakestPhase = sortedByAcc.length > 1 ? sortedByAcc[sortedByAcc.length - 1] : null;
+
+  const subject = report.perspectivePlayer || "All analyzed sides";
+  const wld = report.wldOverall;
+  const wldText =
+    wld.decidedGames > 0
+      ? `${wld.wins}W-${wld.losses}L-${wld.draws}D (${wld.scorePct}% score)`
+      : `${report.totalGames} game${report.totalGames === 1 ? "" : "s"} analyzed`;
+  const accText =
+    report.overallAccuracy !== null
+      ? `${report.overallAccuracy}% accuracy (${report.overallAcpl} ACPL)`
+      : "N/A accuracy";
+  const headline = `${subject}: ${wldText} across ${report.totalGames} game${report.totalGames === 1 ? "" : "s"} (${report.totalMovesEvaluated} moves) · ${accText}.`;
+
+  const keyFindings: string[] = [];
+  const strengths: string[] = [];
+  const priorityIssues: string[] = [];
+
+  if (strongestPhase) {
+    strengths.push(
+      `Strongest phase: ${strongestPhase.label} (${strongestPhase.data.accuracy}% acc, ${strongestPhase.data.acpl} ACPL across ${strongestPhase.data.movesCount} moves).`
+    );
+    keyFindings.push(
+      `${strongestPhase.label} was the strongest phase at ${strongestPhase.data.accuracy}% accuracy (${strongestPhase.data.counts.best} best moves).`
+    );
+  }
+  if (weakestPhase) {
+    const errCount = weakestPhase.data.counts.mistake + weakestPhase.data.counts.blunder;
+    priorityIssues.push(
+      `Weakest phase: ${weakestPhase.label} (${weakestPhase.data.accuracy}% acc, ${weakestPhase.data.acpl} ACPL, ${errCount} mistakes/blunders).`
+    );
+    keyFindings.push(
+      `${weakestPhase.label} had the biggest accuracy leak at ${weakestPhase.data.accuracy}% (${weakestPhase.data.counts.blunder} blunders, ${weakestPhase.data.counts.mistake} mistakes).`
+    );
+  } else if (strongestPhase && (strongestPhase.data.counts.blunder > 0 || strongestPhase.data.counts.mistake > 0)) {
+    priorityIssues.push(
+      `${strongestPhase.label}: ${strongestPhase.data.counts.blunder} blunders and ${strongestPhase.data.counts.mistake} mistakes to review.`
+    );
+  }
+
+  if (report.openingStats.length > 0) {
+    const sortedOpenings = [...report.openingStats].sort((a, b) => b.accuracy - a.accuracy);
+    const bestOp = sortedOpenings[0];
+    const worstOp = sortedOpenings[sortedOpenings.length - 1];
+    if (bestOp) {
+      strengths.push(
+        `Top opening: ${bestOp.opening} (${bestOp.accuracy}% opening acc, ${bestOp.wins}W-${bestOp.losses}L-${bestOp.draws}D).`
+      );
+    }
+    if (worstOp && worstOp.opening !== bestOp?.opening && worstOp.mistakesAndBlunders > 0) {
+      priorityIssues.push(
+        `Needs opening review: ${worstOp.opening} (${worstOp.accuracy}% opening acc, ${worstOp.mistakesAndBlunders} mistakes/blunders).`
+      );
+    }
+  }
+
+  const totalBlunders = report.classificationCounts.blunder;
+  const totalMistakes = report.classificationCounts.mistake;
+  const totalInaccuracies = report.classificationCounts.inaccuracy;
+  keyFindings.push(
+    `Total error profile: ${totalBlunders} blunder${totalBlunders === 1 ? "" : "s"} (??), ${totalMistakes} mistake${totalMistakes === 1 ? "" : "s"} (?), and ${totalInaccuracies} inaccurac${totalInaccuracies === 1 ? "y" : "ies"} (?!).`
+  );
+
+  for (const pat of report.patterns.slice(0, 4)) {
+    const line = `${pat.title} (${pat.count}x): ${pat.description}`;
+    keyFindings.push(line);
+    if (pat.severity === "strength") {
+      strengths.push(line);
+    } else if (pat.severity === "weakness") {
+      priorityIssues.push(line);
+    }
+  }
+
+  const gameFindings: ExecutiveSummaryGameFinding[] = report.openingGameRows.map((row) => {
+    const sideLabel =
+      row.playerSide === "w" ? "White" : row.playerSide === "b" ? "Black" : "Both";
+    const { blunder, mistake, inaccuracy } = row.gameErrors;
+    let finding: string;
+    if (blunder > 0) {
+      finding = `${blunder} blunder${blunder === 1 ? "" : "s"} and ${mistake} mistake${mistake === 1 ? "" : "s"} — review turning points.`;
+    } else if (mistake > 0) {
+      finding = `No blunders; ${mistake} mistake${mistake === 1 ? "" : "s"} and ${inaccuracy} inaccurac${inaccuracy === 1 ? "y" : "ies"}.`;
+    } else if (inaccuracy > 0) {
+      finding = `Clean tactical game with only ${inaccuracy} minor inaccurac${inaccuracy === 1 ? "y" : "ies"}.`;
+    } else {
+      finding = "Very accurate game with no significant errors.";
+    }
+    return {
+      gameIndex: row.gameIndex,
+      title: row.gameTitle,
+      opponentName: row.opponentName,
+      sideLabel,
+      resultDisplay: row.resultDisplay,
+      opening: row.eco ? `${row.eco} ${row.opening}` : row.opening,
+      accuracy: row.accuracy,
+      blunders: blunder,
+      mistakes: mistake,
+      inaccuracies: inaccuracy,
+      finding,
+    };
+  });
+
+  // Deduplicate training resources across all training opportunities
+  const resourceMap = new Map<string, ExecutiveSummaryResource>();
+  for (const opp of report.trainingOpportunities) {
+    const tip = opp.howToFix[0] ?? opp.actionHint;
+    for (const r of opp.resources) {
+      const existing = resourceMap.get(r.url);
+      if (existing) {
+        if (!existing.issues.includes(opp.category)) {
+          existing.issues.push(opp.category);
+        }
+      } else {
+        resourceMap.set(r.url, {
+          label: r.label,
+          url: r.url,
+          issues: [opp.category],
+          actionTip: tip,
+        });
+      }
+    }
+  }
+
+  // Always include foundational fallback resources if no specific opportunities triggered them
+  const fallbackResources: ExecutiveSummaryResource[] = [
+    {
+      label: "Lichess Opening Explorer",
+      url: "https://lichess.org/opening",
+      issues: ["Opening Review"],
+      actionTip: "Compare your game lines against master and club games to spot early deviations.",
+    },
+    {
+      label: "Lichess Tactical Puzzles",
+      url: "https://lichess.org/training",
+      issues: ["Tactics & Blunder Prevention"],
+      actionTip: "Drill daily forcing moves (checks, captures, threats) to cut down blunders.",
+    },
+    {
+      label: "Lichess Endgame Practice",
+      url: "https://lichess.org/training/endgame",
+      issues: ["Endgame Conversion"],
+      actionTip: "Practice pawn, rook, and minor-piece conversions from your recurring endgame types.",
+    },
+  ];
+
+  const resources =
+    resourceMap.size > 0 ? Array.from(resourceMap.values()) : fallbackResources;
+
+  return {
+    headline,
+    keyFindings,
+    strengths,
+    priorityIssues,
+    gameFindings,
+    resources,
+  };
+}
+
 export function buildAnalysisMarkdownReport(
   report: StudyAnalysisReport,
   games: AnalyzedGameRecord[],
@@ -1990,6 +2192,51 @@ export function buildAnalysisMarkdownReport(
     lines.push("");
     for (const ch of trainingStudy.chapterSummaries) {
       lines.push(`- **Ch.${ch.chapterNumber}:** ${ch.chapterTitle} (-${ch.winLoss.toFixed(1)}% win)`);
+    }
+    lines.push("");
+  }
+
+  const execSummary = buildExecutiveSummary(report);
+  lines.push("## Executive Summary");
+  lines.push("");
+  lines.push(execSummary.headline);
+  lines.push("");
+  if (execSummary.keyFindings.length > 0) {
+    lines.push("### Key Findings");
+    for (const item of execSummary.keyFindings) {
+      lines.push(`- ${item}`);
+    }
+    lines.push("");
+  }
+  if (execSummary.strengths.length > 0) {
+    lines.push("### Strengths");
+    for (const item of execSummary.strengths) {
+      lines.push(`- ${item}`);
+    }
+    lines.push("");
+  }
+  if (execSummary.priorityIssues.length > 0) {
+    lines.push("### Priority Issues to Fix");
+    for (const item of execSummary.priorityIssues) {
+      lines.push(`- ${item}`);
+    }
+    lines.push("");
+  }
+  if (execSummary.gameFindings.length > 0) {
+    lines.push("### Findings by Game");
+    lines.push("| # | Game | Color | Result | Acc | Errors | Summary |");
+    lines.push("| ---: | --- | --- | --- | ---: | --- | --- |");
+    for (const g of execSummary.gameFindings) {
+      lines.push(
+        `| ${g.gameIndex + 1} | ${mdEscCell(g.title)} | ${g.sideLabel} | ${mdEscCell(g.resultDisplay)} | ${g.accuracy !== null ? `${g.accuracy}%` : "—"} | ${g.blunders}?? · ${g.mistakes}? · ${g.inaccuracies}?! | ${mdEscCell(g.finding)} |`
+      );
+    }
+    lines.push("");
+  }
+  if (execSummary.resources.length > 0) {
+    lines.push("### Resources to Fix the Issues");
+    for (const r of execSummary.resources) {
+      lines.push(`- [${r.label}](${r.url}) — *${r.issues.join(", ")}*: ${r.actionTip}`);
     }
     lines.push("");
   }

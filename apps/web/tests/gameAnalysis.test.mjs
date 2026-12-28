@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildAnalysisMarkdownReport,
+  buildExecutiveSummary,
   buildTrainingStudyPgn,
   classifyMoveFromWinLoss,
   computeAccuracyFromWinLosses,
@@ -494,4 +495,45 @@ test("parseMultiGamePgn parses chapters with spaced result markers like 1/2 - 1/
   assert.equal(parsed.games[2].title, "Game 3 Vs Tony Chen");
   assert.equal(parsed.games[2].parsed.headers.Result, "1/2-1/2");
   assert.equal(parsed.games[2].parsed.plies.length, 6);
+});
+
+test("buildExecutiveSummary aggregates findings across games and deduplicates resources", () => {
+  const sampleGame = parseGamePgn(
+    '[Event "Study"]\n[White "Sam"]\n[Black "Opp"]\n[Result "1-0"]\n[ECO "C50"]\n[Opening "Italian Game"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 1-0'
+  );
+  const moves = sampleGame.plies.map((p, i) => ({
+    ...p,
+    evalBeforeWhite: { cp: 30, mate: null, depth: 12, bestMove: p.uci, pv: [p.uci] },
+    evalAfterWhite: { cp: i === 2 ? -220 : 30, mate: null, depth: 12, bestMove: p.uci, pv: [p.uci] },
+    bestMoveUci: p.uci,
+    bestMoveSan: p.san,
+    bestPv: [p.uci],
+    bestPvSteps: [],
+    winPctBefore: 55,
+    winPctAfter: i === 2 ? 25 : 55,
+    winLoss: i === 2 ? 30 : 0,
+    cpLoss: i === 2 ? 250 : 0,
+    classification: i === 2 ? "blunder" : "best",
+    inBook: false,
+    bookDeviation: null,
+    theoryComment: null,
+  }));
+  const record = {
+    index: 0,
+    title: "Sam vs Opp",
+    pgn: "",
+    headers: sampleGame.headers,
+    summary: summarizeAnalyzedGame(moves),
+    moves,
+  };
+  const report = summarizeStudyAnalysis([record], { type: "both" });
+  const exec = buildExecutiveSummary(report);
+  assert.ok(exec.headline.includes("1 game"));
+  assert.ok(exec.keyFindings.length >= 2);
+  assert.equal(exec.gameFindings.length, 1);
+  assert.ok(exec.resources.length >= 1);
+
+  const md = buildAnalysisMarkdownReport(report, [record]);
+  assert.ok(md.markdown.includes("## Executive Summary"));
+  assert.ok(md.markdown.includes("### Resources to Fix the Issues"));
 });

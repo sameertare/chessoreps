@@ -22,6 +22,7 @@ import {
 } from "@/lib/engines";
 import {
   buildAnalysisMarkdownReport,
+  buildExecutiveSummary,
   buildTrainingStudyPgn,
   classifyMoveFromWinLoss,
   computeMoveCpLoss,
@@ -524,6 +525,11 @@ export default function GameAnalysisPanel({
   const trainingStudy = useMemo(
     () => (analyzedGames.length > 0 ? buildTrainingStudyPgn(analyzedGames, focusMode, 3) : null),
     [analyzedGames, focusMode]
+  );
+
+  const executiveSummary = useMemo(
+    () => (studyReport ? buildExecutiveSummary(studyReport) : null),
+    [studyReport]
   );
 
   const [studyCopiedNote, setStudyCopiedNote] = useState<string | null>(null);
@@ -2555,6 +2561,176 @@ export default function GameAnalysisPanel({
               )}
             </>
           )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Executive Summary at the end of the analysis */}
+      {studyReport && executiveSummary && (
+        <div
+          className="surface-card"
+          style={{ display: "grid", gap: "14px", borderTop: "3px solid var(--accent)" }}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              gap: "8px",
+            }}
+          >
+            <div>
+              <h3 style={{ margin: 0, fontSize: "1rem" }}>Executive Summary</h3>
+              <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: "3px" }}>
+                {executiveSummary.headline}
+              </div>
+            </div>
+            <span className="badge eco mono" style={{ fontSize: "0.7rem" }}>
+              {studyReport.totalGames} {studyReport.totalGames === 1 ? "Game" : "Games"} ·{" "}
+              {executiveSummary.resources.length} Resources
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: "12px",
+            }}
+          >
+            <div className="engine-subcard" style={{ gap: "6px" }}>
+              <strong style={{ fontSize: "0.84rem", color: "var(--good)" }}>
+                Strengths &amp; Highlights
+              </strong>
+              {executiveSummary.strengths.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8rem", color: "var(--text-soft)", display: "grid", gap: "4px", lineHeight: 1.45 }}>
+                  {executiveSummary.strengths.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              ) : (
+                <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                  Analyze more moves to surface phase and opening strengths.
+                </div>
+              )}
+            </div>
+
+            <div className="engine-subcard" style={{ gap: "6px" }}>
+              <strong style={{ fontSize: "0.84rem", color: "var(--bad)" }}>
+                Priority Issues to Fix
+              </strong>
+              {executiveSummary.priorityIssues.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8rem", color: "var(--text-soft)", display: "grid", gap: "4px", lineHeight: 1.45 }}>
+                  {executiveSummary.priorityIssues.map((issue, idx) => (
+                    <li key={idx}>{issue}</li>
+                  ))}
+                </ul>
+              ) : (
+                <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                  No major recurring issues detected across these games.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {executiveSummary.keyFindings.length > 0 && (
+            <div className="engine-subcard" style={{ gap: "6px" }}>
+              <strong style={{ fontSize: "0.84rem" }}>Key Findings Across All Games</strong>
+              <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8rem", color: "var(--text-soft)", display: "grid", gap: "4px", lineHeight: 1.45 }}>
+                {executiveSummary.keyFindings.map((finding, idx) => (
+                  <li key={idx}>{finding}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {executiveSummary.gameFindings.length > 0 && (
+            <div style={{ display: "grid", gap: "6px" }}>
+              <strong style={{ fontSize: "0.84rem" }}>Findings by Game</strong>
+              <div className="report-table-wrap">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: "36px" }}>#</th>
+                      <th>Game</th>
+                      <th>Color</th>
+                      <th>Result</th>
+                      <th style={{ textAlign: "right" }}>Acc</th>
+                      <th>Errors</th>
+                      <th>Finding</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {executiveSummary.gameFindings.map((g) => (
+                      <tr key={`exec-g-${g.gameIndex}`}>
+                        <td className="mono">{g.gameIndex + 1}</td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{g.title}</div>
+                          <div style={{ fontSize: "0.72rem", color: "var(--muted)" }}>{g.opening}</div>
+                        </td>
+                        <td>{g.sideLabel}</td>
+                        <td className="mono">{g.resultDisplay}</td>
+                        <td className="mono" style={{ textAlign: "right" }}>
+                          {g.accuracy !== null ? `${g.accuracy}%` : "—"}
+                        </td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          {g.blunders}?? · {g.mistakes}? · {g.inaccuracies}?!
+                        </td>
+                        <td style={{ fontSize: "0.78rem", color: "var(--text-soft)" }}>{g.finding}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: "grid", gap: "8px" }}>
+            <strong style={{ fontSize: "0.84rem" }}>Resources to Fix the Issues</strong>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                gap: "8px",
+              }}
+            >
+              {executiveSummary.resources.map((res) => (
+                <div
+                  key={res.url}
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    border: "1px solid var(--border)",
+                    background: "var(--bg)",
+                    display: "grid",
+                    gap: "4px",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                    <a
+                      href={res.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        color: "var(--accent)",
+                        fontWeight: 600,
+                        fontSize: "0.82rem",
+                        textDecoration: "none",
+                      }}
+                    >
+                      {res.label} ↗
+                    </a>
+                  </div>
+                  <div style={{ fontSize: "0.7rem", color: "var(--muted)" }}>
+                    Targets: {res.issues.join(" · ")}
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: "var(--text-soft)", lineHeight: 1.4 }}>
+                    {res.actionTip}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
