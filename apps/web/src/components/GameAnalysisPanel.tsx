@@ -958,7 +958,7 @@ export default function GameAnalysisPanel({
               {parsedPreview.games.length}{" "}
               {parsedPreview.games.length === 1 ? "game" : "games / chapters"} ready
               {parsedPreview.skipped.length > 0
-                ? ` (${parsedPreview.skipped.length} empty skipped)`
+                ? ` (${parsedPreview.skipped.length} skipped)`
                 : ""}
             </span>
           )}
@@ -969,6 +969,31 @@ export default function GameAnalysisPanel({
             </span>
           )}
         </div>
+
+        {parsedPreview.skipped.length > 0 && parsedPreview.games.length > 0 && !progress && (
+          <div
+            style={{
+              fontSize: "0.76rem",
+              color: "var(--muted)",
+              background: "var(--panel-2)",
+              border: "1px solid var(--border)",
+              borderRadius: "8px",
+              padding: "8px 10px",
+              display: "grid",
+              gap: "3px",
+            }}
+          >
+            <strong style={{ color: "var(--text)", fontSize: "0.76rem" }}>
+              Skipped {parsedPreview.skipped.length}{" "}
+              {parsedPreview.skipped.length === 1 ? "chapter" : "chapters"}:
+            </strong>
+            {parsedPreview.skipped.map((entry) => (
+              <div key={`${entry.index}-${entry.title}`} className="mono" style={{ fontSize: "0.73rem" }}>
+                #{entry.index} ({entry.title}): {entry.reason}
+              </div>
+            ))}
+          </div>
+        )}
 
         {(error || parsedPreview.parseError) && (
           <div style={{ color: "var(--bad)", fontSize: "0.82rem" }}>

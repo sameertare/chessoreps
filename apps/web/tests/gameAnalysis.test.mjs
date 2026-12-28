@@ -466,3 +466,32 @@ test("splitPgnGames handles CR-only line endings and inline [Event] after result
   const parsed = parseMultiGamePgn(crOnly);
   assert.equal(parsed.games.length, 2);
 });
+
+test("parseMultiGamePgn parses chapters with spaced result markers like 1/2 - 1/2", () => {
+  const study = [
+    '[Event "Study"]',
+    '[ChapterName "Game 1"]',
+    '[Result "0-1"]',
+    "",
+    "1. e4 e5 2. f4 Bc5 0-1",
+    "",
+    '[Event "Study"]',
+    '[ChapterName "Game 2"]',
+    '[Result "1/2-1/2"]',
+    "",
+    "1. e4 d5 2. d4 dxe4 1/2-1/2",
+    "",
+    '[Event "Study"]',
+    '[ChapterName "Game 3 Vs Tony Chen"]',
+    '[Result "1/2 - 1/2"]',
+    "",
+    "1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 1/2 - 1/2",
+  ].join("\n");
+
+  const parsed = parseMultiGamePgn(study);
+  assert.equal(parsed.skipped.length, 0);
+  assert.equal(parsed.games.length, 3);
+  assert.equal(parsed.games[2].title, "Game 3 Vs Tony Chen");
+  assert.equal(parsed.games[2].parsed.headers.Result, "1/2-1/2");
+  assert.equal(parsed.games[2].parsed.plies.length, 6);
+});

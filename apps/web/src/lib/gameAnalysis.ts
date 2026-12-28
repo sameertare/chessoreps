@@ -315,7 +315,10 @@ export function splitPgnGames(pgnText: string): string[] {
   const normalized = pgnText
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n")
-    .replace(/(^|[\s}])(1-0|0-1|1\/2-1\/2|\*)\s*(?=\[Event\s+")/gm, "$1$2\n\n")
+    .replace(
+      /(^|[\s}])(1\s*-\s*0|0\s*-\s*1|1\/2\s*-\s*1\/2|½\s*-\s*½|\*)\s*(?=\[Event\s+")/gm,
+      "$1$2\n\n"
+    )
     .trim();
   if (!normalized) return [];
 
@@ -389,18 +392,74 @@ export function splitPgnGames(pgnText: string): string[] {
   return games;
 }
 
+function normalizeResultToken(value: string): string {
+  const trimmed = value.trim();
+  if (/^1\/2\s*-\s*1\/2$/.test(trimmed) || /^½\s*-\s*½$/.test(trimmed)) return "1/2-1/2";
+  if (/^1\s*-\s*0$/.test(trimmed)) return "1-0";
+  if (/^0\s*-\s*1$/.test(trimmed)) return "0-1";
+  return trimmed;
+}
+
+function sanitizeChunkForChessJs(chunk: string): string {
+  const out: string[] = [];
+  let braceDepth = 0;
+
+  for (const rawLine of chunk.split("\n")) {
+    const trimmedStart = rawLine.trimStart();
+    if (braceDepth === 0 && trimmedStart.startsWith("[")) {
+      // Normalize spaced [Result "1/2 - 1/2"] header values
+      out.push(
+        rawLine.replace(
+          /^(\s*\[Result\s+")([^"]*)(".*)$/,
+          (_m, pre: string, val: string, post: string) => `${pre}${normalizeResultToken(val)}${post}`
+        )
+      );
+      continue;
+    }
+
+    let line = "";
+    for (let i = 0; i < rawLine.length; i += 1) {
+      const ch = rawLine[i];
+      if (braceDepth > 0) {
+        if (ch === "{") braceDepth += 1;
+        else if (ch === "}") braceDepth -= 1;
+        line += ch;
+        continue;
+      }
+      if (ch === "{") {
+        braceDepth += 1;
+        line += ch;
+        continue;
+      }
+      if (ch === ";") {
+        // Strip bare rest-of-line comments outside braces
+        break;
+      }
+      line += ch;
+    }
+
+    // Normalize spaced game termination markers (e.g. "1/2 - 1/2" -> "1/2-1/2") outside comments
+    if (braceDepth === 0) {
+      line = line.replace(
+        /(^|[\s})])(1\/2\s*-\s*1\/2|½\s*-\s*½|1\s*-\s*0|0\s*-\s*1)(?=$|[\s{])/g,
+        (_m, pre: string, tok: string) => `${pre}${normalizeResultToken(tok)}`
+      );
+    }
+
+    out.push(line);
+  }
+
+  return out.join("\n").trim();
+}
+
 function loadSingleChunkWithFallback(chunk: string): Chess {
   const chess = new Chess();
   try {
     chess.loadPgn(chunk, { strict: false });
     return chess;
   } catch {
-    // Some study exports include bare ';' comments or unusual header formatting; sanitize and retry
-    const sanitized = chunk
-      .split("\n")
-      .map((line) => (line.trimStart().startsWith("[") ? line : line.replace(/;.*$/, "")))
-      .join("\n")
-      .trim();
+    // Some study exports include spaced results ("1/2 - 1/2"), bare ';' comments, or unusual headers
+    const sanitized = sanitizeChunkForChessJs(chunk);
     const retry = new Chess();
     retry.loadPgn(sanitized, { strict: false });
     return retry;
@@ -428,6 +487,9 @@ function extractHeadersMap(chess: Chess, rawChunk?: string): Record<string, stri
         headers[m[1]] = m[2].replace(/\\"/g, '"');
       }
     }
+  }
+  if (headers.Result) {
+    headers.Result = normalizeResultToken(headers.Result);
   }
   return headers;
 }
