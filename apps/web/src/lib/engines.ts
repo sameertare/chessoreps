@@ -39,8 +39,9 @@ export interface EngineStatus {
  * to centipawns using the standard Lc0 tangent scaling formula.
  */
 export function lc0QToCp(q: number): number {
-  const clamped = Math.max(-0.995, Math.min(0.995, q));
-  return Math.round(111.714 * Math.tan(1.5620688421 * clamped));
+  const clamped = Math.max(-0.99, Math.min(0.99, q));
+  const raw = Math.round(111.714 * Math.tan(1.5620688421 * clamped));
+  return Math.max(-1500, Math.min(1500, raw));
 }
 
 export interface MaiaAnalyzeRequest {

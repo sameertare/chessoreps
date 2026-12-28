@@ -901,7 +901,16 @@ export default function GameAnalysisPanel({
               className="select-input mono"
               value={analysisEngine}
               disabled={analyzing}
-              onChange={(e) => setAnalysisEngine(e.target.value as AnalysisEngineId)}
+              onChange={(e) => {
+                const next = e.target.value as AnalysisEngineId;
+                setAnalysisEngine(next);
+                if (
+                  next === "lc0" &&
+                  (engineStatus.lc0 === "missing" || engineStatus.lc0 === "error" || engineStatus.lc0 === "idle")
+                ) {
+                  lc0WorkerRef.current?.postMessage({ type: "init" });
+                }
+              }}
               style={{ width: "auto", padding: "4px 8px", fontSize: "0.78rem" }}
               title="Choose analysis engine"
             >
@@ -1118,11 +1127,26 @@ export default function GameAnalysisPanel({
               border: "1px solid var(--border)",
               borderRadius: "8px",
               padding: "8px 10px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
             }}
           >
-            <strong style={{ color: "var(--text)" }}>Leela Chess Zero (Lc0) weights required:</strong>{" "}
-            {engineStatus.lc0Message ??
-              "No lc0.onnx network is loaded yet. Click \"Load Lc0 .onnx\" above to pick a converted .onnx file, or place lc0.onnx in apps/web/public/engines/."}
+            <span>
+              <strong style={{ color: "var(--text)" }}>Leela Chess Zero (Lc0) status ({engineStatus.lc0 ?? "idle"}):</strong>{" "}
+              {engineStatus.lc0Message ??
+                "Loading /engines/lc0.onnx — if it doesn't start, click Retry Lc0 or hard-refresh the page."}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+              onClick={() => lc0WorkerRef.current?.postMessage({ type: "init" })}
+            >
+              Retry Lc0
+            </button>
           </div>
         )}
       </div>

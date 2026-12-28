@@ -1,10 +1,12 @@
 import { Chess } from "chess.js";
 import { cleanCastlingFen, mirrorUci } from "./chessTensor";
+import { LC0_ATTN_POLICY_MAP } from "./lc0PolicyMap";
 
 /**
  * Lc0 canonical input tensor layout: [1, 112, 8, 8]
  * - Planes 0..103: 8 history steps x 13 planes (us P,N,B,R,Q,K; them P,N,B,R,Q,K; repetitions)
- *   For single-FEN evaluation we populate T=0 and zero-fill older history slots.
+ *   For single-FEN evaluation we repeat the current position across T=0..7 so the history
+ *   tensor matches what Lc0 expects (rather than appearing as an empty/invalid past).
  * - Plane 104: us can castle queenside
  * - Plane 105: us can castle kingside
  * - Plane 106: them can castle queenside
@@ -43,7 +45,7 @@ export function encodePositionForLc0(fen: string): {
   const mirrored = us === "b";
   const planes = new Float32Array(LC0_INPUT_PLANES * 64);
 
-  // Fill T=0 piece planes (0..11) from current side's perspective
+  // Fill T=0..7 piece planes (0..103) from current side's perspective
   const board = chess.board();
   for (let row = 0; row < 8; row += 1) {
     const rank = 7 - row; // chess.board()[0] is rank 8
@@ -54,7 +56,10 @@ export function encodePositionForLc0(fen: string): {
       const isUs = piece.color === us;
       const channel = isUs ? baseChannel : 6 + baseChannel;
       const mappedRank = mirrored ? 7 - rank : rank;
-      planes[channel * 64 + mappedRank * 8 + file] = 1;
+      const sqOffset = mappedRank * 8 + file;
+      for (let t = 0; t < 8; t += 1) {
+        planes[(t * 13 + channel) * 64 + sqOffset] = 1;
+      }
     }
   }
 
@@ -85,101 +90,41 @@ export function encodePositionForLc0(fen: string): {
 }
 
 /**
- * Generates Lc0's standard 1858-move policy index map:
- * Queen-like moves + knight moves + underpromotions (N, B, R) from White's canonical orientation.
+ * Looks up the exact Lc0 1858-move policy index using the official
+ * LeelaChessZero/lc0 kAttnPolicyMap table (64*64 + 8*24).
  */
-function buildLc0PolicyIndex(): Map<string, number> {
-  const index = new Map<string, number>();
-  let idx = 0;
-
-  const files = "abcdefgh";
-  const inBounds = (f: number, r: number) => f >= 0 && f < 8 && r >= 0 && r < 8;
-
-  // Queen directions (8 dirs x up to 7 squares)
-  const qDirs: Array<[number, number]> = [
-    [0, 1],
-    [1, 1],
-    [1, 0],
-    [1, -1],
-    [0, -1],
-    [-1, -1],
-    [-1, 0],
-    [-1, 1],
-  ];
-
-  // Knight deltas
-  const nDirs: Array<[number, number]> = [
-    [1, 2],
-    [2, 1],
-    [2, -1],
-    [1, -2],
-    [-1, -2],
-    [-2, -1],
-    [-2, 1],
-    [-1, 2],
-  ];
-
-  for (let r = 0; r < 8; r += 1) {
-    for (let f = 0; f < 8; f += 1) {
-      const from = `${files[f]}${r + 1}`;
-      for (const [df, dr] of qDirs) {
-        for (let step = 1; step <= 7; step += 1) {
-          const nf = f + df * step;
-          const nr = r + dr * step;
-          if (!inBounds(nf, nr)) continue;
-          const to = `${files[nf]}${nr + 1}`;
-          const uci = `${from}${to}`;
-          if (!index.has(uci)) {
-            index.set(uci, idx);
-            idx += 1;
-          }
-          // Default queen promotion shares non-underpromotion slot on rank 7->8
-          if (r === 6 && nr === 7 && Math.abs(df) <= 1 && dr === 1) {
-            index.set(`${uci}q`, index.get(uci)!);
-          }
-        }
-      }
-      for (const [df, dr] of nDirs) {
-        const nf = f + df;
-        const nr = r + dr;
-        if (!inBounds(nf, nr)) continue;
-        const to = `${files[nf]}${nr + 1}`;
-        const uci = `${from}${to}`;
-        if (!index.has(uci)) {
-          index.set(uci, idx);
-          idx += 1;
-        }
-      }
-    }
-  }
-
-  // Underpromotions from rank 7 (r=6) to rank 8 (nr=7): n, b, r
-  for (let f = 0; f < 8; f += 1) {
-    const from = `${files[f]}7`;
-    for (const df of [-1, 0, 1]) {
-      const nf = f + df;
-      if (!inBounds(nf, 7)) continue;
-      const to = `${files[nf]}8`;
-      for (const promo of ["n", "b", "r"]) {
-        index.set(`${from}${to}${promo}`, idx);
-        idx += 1;
-      }
-    }
-  }
-
-  return index;
-}
-
-export const LC0_MOVE_INDEX: Map<string, number> = buildLc0PolicyIndex();
-
 export function lookupLc0MoveIndex(uci: string, mirrored: boolean): number | undefined {
   const key = mirrored ? mirrorUci(uci) : uci;
-  const direct = LC0_MOVE_INDEX.get(key);
-  if (direct !== undefined) return direct;
-  if (key.length === 5 && key.endsWith("q")) {
-    return LC0_MOVE_INDEX.get(key.slice(0, 4));
+  if (key.length < 4) return undefined;
+  const fromFile = key.charCodeAt(0) - 97;
+  const fromRank = Number(key[1]) - 1;
+  const toFile = key.charCodeAt(2) - 97;
+  const toRank = Number(key[3]) - 1;
+  if (
+    fromFile < 0 || fromFile > 7 || fromRank < 0 || fromRank > 7 ||
+    toFile < 0 || toFile > 7 || toRank < 0 || toRank > 7
+  ) {
+    return undefined;
   }
-  return undefined;
+
+  const fromSq = fromRank * 8 + fromFile;
+  const toSq = toRank * 8 + toFile;
+  const promo = key.length >= 5 ? key[4].toLowerCase() : "";
+
+  // Promotions from rank 7 (index 6) to rank 8 (index 7):
+  // Default queen promotion shares the base (from, to) slot in Lc0's attention map.
+  // Underpromotions (n, b, r) occupy the tail 8*24 entries at offset 4096.
+  if (promo && promo !== "q" && fromRank === 6 && toRank === 7) {
+    const df = toFile - fromFile; // -1, 0, +1
+    const dirIdx = df === -1 ? 0 : df === 0 ? 1 : 2;
+    const promoIdx = promo === "q" ? 0 : promo === "r" ? 1 : promo === "b" ? 2 : 3;
+    const rawIdx = 4096 + fromFile * 24 + (promoIdx - 1) * 8 + dirIdx;
+    const mapped = LC0_ATTN_POLICY_MAP[rawIdx];
+    if (mapped !== undefined && mapped >= 0) return mapped;
+  }
+
+  const mapped = LC0_ATTN_POLICY_MAP[fromSq * 64 + toSq];
+  return mapped !== undefined && mapped >= 0 ? mapped : undefined;
 }
 
 export function pickTopLc0Moves(

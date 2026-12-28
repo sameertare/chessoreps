@@ -84,7 +84,7 @@ async function initLc0(): Promise<void> {
     ];
     let modelUrl: string | null = null;
     for (const candidate of candidates) {
-      const check = await fetch(candidate, { method: "HEAD" });
+      const check = await fetch(candidate, { method: "HEAD", cache: "no-cache" });
       if (check.ok) {
         modelUrl = candidate;
         break;
