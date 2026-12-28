@@ -530,6 +530,7 @@ test("buildExecutiveSummary aggregates findings across games and deduplicates re
   const exec = buildExecutiveSummary(report);
   assert.ok(exec.headline.includes("1 game"));
   assert.ok(exec.keyFindings.length >= 2);
+  assert.ok(exec.priorityIssues.some((line) => line.includes("G1") && line.includes("2.Nf3")));
   assert.equal(exec.gameFindings.length, 1);
   assert.ok(exec.resources.length >= 1);
 

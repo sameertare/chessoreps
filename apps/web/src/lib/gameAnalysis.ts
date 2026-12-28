@@ -1872,17 +1872,43 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
       `${strongestPhase.label} was the strongest phase at ${strongestPhase.data.accuracy}% accuracy (${strongestPhase.data.counts.best} best moves).`
     );
   }
+  const opponentByGame = new Map<number, string>();
+  for (const row of report.openingGameRows) {
+    if (row.opponentName && row.opponentName !== "—") {
+      opponentByGame.set(row.gameIndex, row.opponentName);
+    }
+  }
+
+  const formatMomentRef = (m: PhaseMoment, includeBest = true): string => {
+    const mv = `${m.color === "w" ? `${m.moveNum}.` : `${m.moveNum}...`}${m.san}`;
+    const opp = opponentByGame.get(m.gameIndex);
+    const oppTag = opp ? ` vs ${opp}` : "";
+    const bestSuffix =
+      includeBest && m.bestMoveSan && m.bestMoveSan !== m.san ? ` → ${m.bestMoveSan}` : "";
+    return `G${m.gameIndex + 1}${oppTag}: ${mv}${bestSuffix}`;
+  };
+
   if (weakestPhase) {
     const errCount = weakestPhase.data.counts.mistake + weakestPhase.data.counts.blunder;
+    const refs = weakestPhase.data.weaknesses
+      .slice(0, 3)
+      .map((m) => formatMomentRef(m, true))
+      .join("; ");
+    const refsSuffix = refs ? ` [${refs}]` : "";
     priorityIssues.push(
-      `Weakest phase: ${weakestPhase.label} (${weakestPhase.data.accuracy}% acc, ${weakestPhase.data.acpl} ACPL, ${errCount} mistakes/blunders).`
+      `Weakest phase: ${weakestPhase.label} (${weakestPhase.data.accuracy}% acc, ${weakestPhase.data.acpl} ACPL, ${errCount} mistakes/blunders).${refsSuffix}`
     );
     keyFindings.push(
-      `${weakestPhase.label} had the biggest accuracy leak at ${weakestPhase.data.accuracy}% (${weakestPhase.data.counts.blunder} blunders, ${weakestPhase.data.counts.mistake} mistakes).`
+      `${weakestPhase.label} had the biggest accuracy leak at ${weakestPhase.data.accuracy}% (${weakestPhase.data.counts.blunder} blunders, ${weakestPhase.data.counts.mistake} mistakes).${refsSuffix}`
     );
   } else if (strongestPhase && (strongestPhase.data.counts.blunder > 0 || strongestPhase.data.counts.mistake > 0)) {
+    const refs = strongestPhase.data.weaknesses
+      .slice(0, 3)
+      .map((m) => formatMomentRef(m, true))
+      .join("; ");
+    const refsSuffix = refs ? ` [${refs}]` : "";
     priorityIssues.push(
-      `${strongestPhase.label}: ${strongestPhase.data.counts.blunder} blunders and ${strongestPhase.data.counts.mistake} mistakes to review.`
+      `${strongestPhase.label}: ${strongestPhase.data.counts.blunder} blunders and ${strongestPhase.data.counts.mistake} mistakes to review.${refsSuffix}`
     );
   }
 
@@ -1891,13 +1917,21 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     const bestOp = sortedOpenings[0];
     const worstOp = sortedOpenings[sortedOpenings.length - 1];
     if (bestOp) {
+      const gRefs = report.openingGameRows
+        .filter((r) => r.opening === bestOp.opening)
+        .map((r) => `G${r.gameIndex + 1}`)
+        .join(", ");
       strengths.push(
-        `Top opening: ${bestOp.opening} (${bestOp.accuracy}% opening acc, ${bestOp.wins}W-${bestOp.losses}L-${bestOp.draws}D).`
+        `Top opening: ${bestOp.opening} (${bestOp.accuracy}% opening acc, ${bestOp.wins}W-${bestOp.losses}L-${bestOp.draws}D)${gRefs ? ` [${gRefs}]` : ""}.`
       );
     }
     if (worstOp && worstOp.opening !== bestOp?.opening && worstOp.mistakesAndBlunders > 0) {
+      const gRefs = report.openingGameRows
+        .filter((r) => r.opening === worstOp.opening)
+        .map((r) => `G${r.gameIndex + 1}`)
+        .join(", ");
       priorityIssues.push(
-        `Needs opening review: ${worstOp.opening} (${worstOp.accuracy}% opening acc, ${worstOp.mistakesAndBlunders} mistakes/blunders).`
+        `Needs opening review: ${worstOp.opening} (${worstOp.accuracy}% opening acc, ${worstOp.mistakesAndBlunders} mistakes/blunders)${gRefs ? ` [${gRefs}]` : ""}.`
       );
     }
   }
@@ -1909,8 +1943,11 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     `Total error profile: ${totalBlunders} blunder${totalBlunders === 1 ? "" : "s"} (??), ${totalMistakes} mistake${totalMistakes === 1 ? "" : "s"} (?), and ${totalInaccuracies} inaccurac${totalInaccuracies === 1 ? "y" : "ies"} (?!).`
   );
 
-  for (const pat of report.patterns.slice(0, 4)) {
-    const line = `${pat.title} (${pat.count}x): ${pat.description}`;
+  for (const pat of report.patterns) {
+    const refs = pat.examples
+      .map((ex) => formatMomentRef(ex, pat.severity !== "strength"))
+      .join("; ");
+    const line = `${pat.title} (${pat.count}x): ${pat.description}${refs ? ` [${refs}]` : ""}`;
     keyFindings.push(line);
     if (pat.severity === "strength") {
       strengths.push(line);
