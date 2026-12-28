@@ -18,10 +18,10 @@ if (fs.existsSync(ortSrc)) {
   }
 }
 
-// 2. Sync Stockfish 19 WASM worker assets from npm package
+// 2. Sync Stockfish 19 full multi-threaded WASM worker assets from npm package
 const sfSrc = path.join(webRoot, "node_modules", "stockfish", "bin");
 if (fs.existsSync(sfSrc)) {
-  for (const file of ["stockfish-19-lite-single.js", "stockfish-19-lite-single.wasm"]) {
+  for (const file of ["stockfish-19.js", "stockfish-19.wasm"]) {
     const src = path.join(sfSrc, file);
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(enginesDir, file));

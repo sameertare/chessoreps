@@ -21,11 +21,26 @@ export interface TrapAlert {
   reason: string;
 }
 
+export type AnalysisEngineId = "stockfish" | "lc0";
+
+export type SingleEngineState = "idle" | "loading" | "ready" | "missing" | "error";
+
 export interface EngineStatus {
-  stockfish: "idle" | "loading" | "ready" | "missing" | "error";
-  maia: "idle" | "loading" | "ready" | "missing" | "error";
+  stockfish: SingleEngineState;
+  lc0?: SingleEngineState;
+  maia: SingleEngineState;
   stockfishMessage?: string;
+  lc0Message?: string;
   maiaMessage?: string;
+}
+
+/**
+ * Converts an Lc0 value-head Q estimate in [-1, 1] (side-to-move perspective)
+ * to centipawns using the standard Lc0 tangent scaling formula.
+ */
+export function lc0QToCp(q: number): number {
+  const clamped = Math.max(-0.995, Math.min(0.995, q));
+  return Math.round(111.714 * Math.tan(1.5620688421 * clamped));
 }
 
 export interface MaiaAnalyzeRequest {

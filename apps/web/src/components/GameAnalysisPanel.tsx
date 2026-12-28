@@ -16,6 +16,7 @@ import {
 import {
   formatStockfishScore,
   normalizeScoreForWhite,
+  type AnalysisEngineId,
   type EngineStatus,
   type MaiaMovePrediction,
   type StockfishEval,
@@ -129,12 +130,18 @@ export default function GameAnalysisPanel({
   const cgRef = useRef<Api | null>(null);
   const cgContainerRef = useRef<HTMLDivElement | null>(null);
   const sfWorkerRef = useRef<Worker | null>(null);
+  const lc0WorkerRef = useRef<Worker | null>(null);
   const maiaWorkerRef = useRef<Worker | null>(null);
   const pendingEvalRef = useRef<((ev: StockfishEval) => void) | null>(null);
   const runIdRef = useRef(0);
 
+  const [analysisEngine, setAnalysisEngine] = useState<AnalysisEngineId>("stockfish");
+  const activeEngineRef = useRef<AnalysisEngineId>("stockfish");
+  activeEngineRef.current = analysisEngine;
+
   const [engineStatus, setEngineStatus] = useState<EngineStatus>({
     stockfish: "idle",
+    lc0: "idle",
     maia: "idle",
   });
   const [elo, setElo] = useState<MaiaEloBucket>(1500);
@@ -227,6 +234,7 @@ export default function GameAnalysisPanel({
 
   useEffect(() => {
     const sfWorker = new Worker(new URL("../workers/stockfish.worker.ts", import.meta.url));
+    const lc0Worker = new Worker(new URL("../workers/lc0.worker.ts", import.meta.url));
     const maiaWorker = new Worker(new URL("../workers/maia.worker.ts", import.meta.url));
 
     sfWorker.onmessage = (event: MessageEvent) => {
@@ -238,11 +246,36 @@ export default function GameAnalysisPanel({
           stockfishMessage: msg.message,
         }));
       } else if (msg.type === "bestmove") {
+        if (activeEngineRef.current !== "stockfish") return;
         const resolver = pendingEvalRef.current;
         pendingEvalRef.current = null;
         if (resolver) {
           resolver({
             depth: msg.depth ?? 0,
+            scoreType: msg.scoreType ?? "cp",
+            scoreValue: msg.scoreValue ?? 0,
+            bestMoveUci: msg.bestMoveUci ?? null,
+            pv: msg.pv ?? [],
+          });
+        }
+      }
+    };
+
+    lc0Worker.onmessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (msg.type === "status") {
+        setEngineStatus((prev) => ({
+          ...prev,
+          lc0: msg.status,
+          lc0Message: msg.message,
+        }));
+      } else if (msg.type === "bestmove") {
+        if (activeEngineRef.current !== "lc0") return;
+        const resolver = pendingEvalRef.current;
+        pendingEvalRef.current = null;
+        if (resolver) {
+          resolver({
+            depth: msg.depth ?? 1,
             scoreType: msg.scoreType ?? "cp",
             scoreValue: msg.scoreValue ?? 0,
             bestMoveUci: msg.bestMoveUci ?? null,
@@ -277,19 +310,28 @@ export default function GameAnalysisPanel({
     };
 
     sfWorkerRef.current = sfWorker;
+    lc0WorkerRef.current = lc0Worker;
     maiaWorkerRef.current = maiaWorker;
     sfWorker.postMessage({ type: "init" });
+    lc0Worker.postMessage({ type: "init" });
     maiaWorker.postMessage({ type: "init" });
 
     return () => {
       runIdRef.current += 1;
       pendingEvalRef.current = null;
       sfWorker.terminate();
+      lc0Worker.terminate();
       maiaWorker.terminate();
       sfWorkerRef.current = null;
+      lc0WorkerRef.current = null;
       maiaWorkerRef.current = null;
     };
   }, []);
+
+  const activeEngineReady =
+    analysisEngine === "stockfish"
+      ? engineStatus.stockfish === "ready"
+      : engineStatus.lc0 === "ready";
 
   const evaluatePositionWhite = useCallback(
     (fen: string, targetDepth: number): Promise<StockfishEval> => {
@@ -297,9 +339,20 @@ export default function GameAnalysisPanel({
       if (terminal) return Promise.resolve(terminal);
 
       return new Promise((resolve, reject) => {
-        const worker = sfWorkerRef.current;
-        if (!worker || engineStatus.stockfish !== "ready") {
-          reject(new Error("Stockfish 19 worker is not ready yet."));
+        const worker =
+          analysisEngine === "stockfish" ? sfWorkerRef.current : lc0WorkerRef.current;
+        const ready =
+          analysisEngine === "stockfish"
+            ? engineStatus.stockfish === "ready"
+            : engineStatus.lc0 === "ready";
+        if (!worker || !ready) {
+          reject(
+            new Error(
+              analysisEngine === "stockfish"
+                ? "Stockfish 19 worker is not ready yet."
+                : "Leela Chess Zero (Lc0) worker is not ready yet. Load an Lc0 .onnx model first."
+            )
+          );
           return;
         }
         const turn: "w" | "b" = fen.split(/\s+/)[1] === "b" ? "b" : "w";
@@ -310,7 +363,7 @@ export default function GameAnalysisPanel({
         worker.postMessage({ type: "analyze", fen, depth: targetDepth });
       });
     },
-    [engineStatus.stockfish]
+    [analysisEngine, engineStatus.stockfish, engineStatus.lc0]
   );
 
   const handleStop = () => {
@@ -318,6 +371,9 @@ export default function GameAnalysisPanel({
     pendingEvalRef.current = null;
     if (sfWorkerRef.current) {
       sfWorkerRef.current.postMessage({ type: "stop" });
+    }
+    if (lc0WorkerRef.current) {
+      lc0WorkerRef.current.postMessage({ type: "stop" });
     }
     setAnalyzing(false);
     setProgress(null);
@@ -455,9 +511,11 @@ export default function GameAnalysisPanel({
       return;
     }
 
-    if (engineStatus.stockfish !== "ready") {
+    if (!activeEngineReady) {
       setError(
-        engineStatus.stockfishMessage ?? "Waiting for Stockfish 19 WASM to finish loading..."
+        analysisEngine === "stockfish"
+          ? engineStatus.stockfishMessage ?? "Waiting for Stockfish 19 WASM to finish loading..."
+          : engineStatus.lc0Message ?? "Load an Lc0 .onnx model to analyze with Leela Chess Zero."
       );
       return;
     }
@@ -830,7 +888,7 @@ export default function GameAnalysisPanel({
         >
           <div>
             <strong style={{ fontSize: "0.98rem" }}>
-              Stockfish 19 + Maia-2 Study &amp; Game Analysis
+              {analysisEngine === "stockfish" ? "Stockfish 19 (Full)" : "Leela Chess Zero (Lc0)"} + Maia-2 Study &amp; Game Analysis
             </strong>
             <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginTop: "2px" }}>
               Single games, Lichess Studies &amp; multi-game PGNs · opening/middlegame/endgame insights &amp; training opportunities
@@ -839,34 +897,78 @@ export default function GameAnalysisPanel({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <select
+              className="select-input mono"
+              value={analysisEngine}
+              disabled={analyzing}
+              onChange={(e) => setAnalysisEngine(e.target.value as AnalysisEngineId)}
+              style={{ width: "auto", padding: "4px 8px", fontSize: "0.78rem" }}
+              title="Choose analysis engine"
+            >
+              <option value="stockfish">Engine: Stockfish 19 (Full)</option>
+              <option value="lc0">Engine: Leela Chess Zero (Lc0)</option>
+            </select>
             <span className="badge mono" style={{ fontSize: "0.74rem" }}>
-              <span className={`status-dot ${engineStatus.stockfish}`} />
-              SF19
+              <span
+                className={`status-dot ${
+                  analysisEngine === "stockfish"
+                    ? engineStatus.stockfish
+                    : (engineStatus.lc0 ?? "idle")
+                }`}
+              />
+              {analysisEngine === "stockfish" ? "SF19" : "Lc0"}
             </span>
+            {analysisEngine === "lc0" && engineStatus.lc0 !== "ready" && (
+              <label
+                className="btn-ghost"
+                style={{ padding: "3px 8px", fontSize: "0.72rem", cursor: "pointer" }}
+                title="Load a local Lc0 ONNX network file"
+              >
+                <span>Load Lc0 .onnx</span>
+                <input
+                  type="file"
+                  accept=".onnx"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file || !lc0WorkerRef.current) return;
+                    file.arrayBuffer().then((buffer) => {
+                      lc0WorkerRef.current?.postMessage(
+                        { type: "loadBuffer", buffer, label: file.name },
+                        [buffer]
+                      );
+                    });
+                  }}
+                />
+              </label>
+            )}
             <span className="badge mono" style={{ fontSize: "0.74rem" }}>
               <span className={`status-dot ${engineStatus.maia}`} />
               Maia-2
             </span>
-            <select
-              className="select-input mono"
-              value={depth}
-              disabled={analyzing}
-              onChange={(e) => setDepth(Number(e.target.value))}
-              style={{ width: "auto", padding: "4px 8px", fontSize: "0.78rem" }}
-              title="Stockfish 19 search depth"
-            >
-              {[
-                { d: 8, label: "SF d8 (Fast)" },
-                { d: 10, label: "SF d10" },
-                { d: 12, label: "SF d12" },
-                { d: 14, label: "SF d14" },
-                { d: 16, label: "SF d16" },
-              ].map((opt) => (
-                <option key={opt.d} value={opt.d}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            {analysisEngine === "stockfish" && (
+              <select
+                className="select-input mono"
+                value={depth}
+                disabled={analyzing}
+                onChange={(e) => setDepth(Number(e.target.value))}
+                style={{ width: "auto", padding: "4px 8px", fontSize: "0.78rem" }}
+                title="Stockfish 19 search depth"
+              >
+                {[
+                  { d: 8, label: "SF d8 (Fast)" },
+                  { d: 10, label: "SF d10" },
+                  { d: 12, label: "SF d12" },
+                  { d: 14, label: "SF d14" },
+                  { d: 16, label: "SF d16" },
+                ].map((opt) => (
+                  <option key={opt.d} value={opt.d}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               className="select-input mono"
               value={elo}
@@ -905,7 +1007,7 @@ export default function GameAnalysisPanel({
               <button
                 type="button"
                 className="btn-primary"
-                disabled={engineStatus.stockfish !== "ready" || parsedPreview.games.length === 0}
+                disabled={!activeEngineReady || parsedPreview.games.length === 0}
                 onClick={() => runBatchAnalysis(false)}
                 style={{ padding: "7px 14px" }}
               >
@@ -917,7 +1019,7 @@ export default function GameAnalysisPanel({
                 <button
                   type="button"
                   className="btn-ghost"
-                  disabled={engineStatus.stockfish !== "ready"}
+                  disabled={!activeEngineReady}
                   onClick={() => runBatchAnalysis(true)}
                 >
                   Chapter #1 Only
