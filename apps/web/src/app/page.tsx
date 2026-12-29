@@ -440,7 +440,7 @@ export default function HomePage() {
             </svg>
           </div>
           <div>
-            <h1 className="brand-title">ChessOpreps</h1>
+            <h1 className="brand-title">FirstMove</h1>
             <p className="brand-subtitle">
               Opening Repertoire &amp; FSRS Spaced-Repetition Studio
             </p>

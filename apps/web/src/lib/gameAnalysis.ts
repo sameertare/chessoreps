@@ -1792,7 +1792,7 @@ export function buildTrainingStudyPgn(
 
       const headerLines = [
         `[Event "${escapePgnTag(g.title)}"]`,
-        `[StudyName "ChessOpreps Sparring Study"]`,
+        `[StudyName "FirstMove Sparring Study"]`,
         `[ChapterName "${escapePgnTag(chapterTitle)}"]`,
         g.headers.White ? `[White "${escapePgnTag(g.headers.White)}"]` : `[White "White"]`,
         g.headers.Black ? `[Black "${escapePgnTag(g.headers.Black)}"]` : `[Black "Black"]`,
@@ -2067,11 +2067,11 @@ export function buildAnalysisMarkdownReport(
     titleSubject
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "chessopreps-analysis";
+      .replace(/^-+|-+$/g, "") || "firstmove-analysis";
   const filename = `${slug}-analysis-report.md`;
 
   const lines: string[] = [];
-  lines.push(`# ChessOpreps Game Analysis Report — ${titleSubject}`);
+  lines.push(`# FirstMove Game Analysis Report — ${titleSubject}`);
   lines.push("");
   lines.push(`- **Games Analyzed:** ${report.totalGames}`);
   lines.push(`- **Moves Evaluated:** ${report.totalMovesEvaluated}`);

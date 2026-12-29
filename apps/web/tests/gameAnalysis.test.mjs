@@ -354,7 +354,7 @@ test("buildTrainingStudyPgn generates round-trip multi-chapter sparring study an
   assert.equal(study.gamesCovered, 1);
   assert.equal(study.chapterSummaries[0].opponentName, "David Rabeshkov");
   assert.ok(study.chapterSummaries[0].chapterTitle.includes("G1 vs David Rabeshkov"));
-  assert.ok(study.pgn.includes('[StudyName "ChessOpreps Sparring Study"]'));
+  assert.ok(study.pgn.includes('[StudyName "FirstMove Sparring Study"]'));
   assert.ok(study.pgn.includes('[SetUp "1"]'));
   // Ensure the sparring chapter highlights the mistake and does NOT reveal the solution move
   assert.ok(!study.pgn.includes("exd5"));
@@ -369,7 +369,7 @@ test("buildTrainingStudyPgn generates round-trip multi-chapter sparring study an
   // Verify Markdown export includes openings, opponent, blunder counts, patterns, fixes & sparring chapters
   const mdOut = buildAnalysisMarkdownReport(report, records, study, { type: "color", color: "w" });
   assert.ok(mdOut.filename.endsWith(".md"));
-  assert.ok(mdOut.markdown.includes("# ChessOpreps Game Analysis Report"));
+  assert.ok(mdOut.markdown.includes("# FirstMove Game Analysis Report"));
   assert.ok(mdOut.markdown.includes("## Win / Loss / Draw Summary"));
   assert.ok(mdOut.markdown.includes("## Opening Performance Across PGN"));
   assert.ok(mdOut.markdown.includes("David Rabeshkov"));

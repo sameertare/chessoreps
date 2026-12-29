@@ -1986,7 +1986,7 @@ export default function GameAnalysisPanel({
                         const url = URL.createObjectURL(blob);
                         const a = document.createElement("a");
                         a.href = url;
-                        a.download = "chessopreps-sparring-study.pgn";
+                        a.download = "firstmove-sparring-study.pgn";
                         document.body.appendChild(a);
                         a.click();
                         a.remove();

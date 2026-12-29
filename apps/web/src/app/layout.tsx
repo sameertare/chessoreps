@@ -9,7 +9,7 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
-  title: "ChessOpreps — Guided Chess Training & Opening Repertoire",
+  title: "FirstMove — Guided Chess Training & Opening Repertoire",
   description: "Guided game analysis, Stockfish 19 & Maia-2 sparring, and FSRS spaced repetition",
 };
 
