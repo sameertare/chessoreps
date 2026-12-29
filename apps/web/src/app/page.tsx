@@ -38,6 +38,7 @@ export default function HomePage() {
   const [dueCards, setDueCards] = useState<DrillCard[]>([]);
   const [loadingDue, setLoadingDue] = useState(false);
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [resettingDrills, setResettingDrills] = useState(false);
   const [whiteEval, setWhiteEval] = useState<StockfishEval | null>(null);
   const [maiaElo, setMaiaElo] = useState<MaiaEloBucket>(1500);
   const [topHumanPrediction, setTopHumanPrediction] = useState<MaiaMovePrediction | null>(null);
@@ -427,6 +428,41 @@ export default function HomePage() {
     () => repertoires.reduce((sum, rep) => sum + rep.due_count, 0),
     [repertoires]
   );
+
+  const handleResetDrillStudio = async () => {
+    if (!selectedRep) return;
+    const confirmed = window.confirm(
+      `Reset all drill progress for "${selectedRep.title}"? Every move card in this repertoire will become due again.`
+    );
+    if (!confirmed) return;
+
+    setResettingDrills(true);
+    setStatusMessage(null);
+    try {
+      const res = await apiFetch(`/api/repertoires/${selectedRep.id}/reset-drills`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail ?? "Failed to reset drills.");
+      }
+      const data = await res.json();
+      setLineReplyNote(null);
+      await fetchRepertoires();
+      await Promise.all([
+        fetchDueCards(selectedRep.id, drillMode),
+        fetchTree(selectedRep.id),
+      ]);
+      setRepRefreshKey((k) => k + 1);
+      setStatusMessage(
+        `Reset ${data.reset_count ?? 0} drill card${data.reset_count === 1 ? "" : "s"} for "${selectedRep.title}".`
+      );
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Failed to reset drills.");
+    } finally {
+      setResettingDrills(false);
+    }
+  };
 
   return (
     <main className="app-shell">
@@ -1132,7 +1168,7 @@ export default function HomePage() {
               <span style={{ fontSize: "0.84rem", color: "var(--muted)" }}>
                 Drilling <strong style={{ color: "var(--text)" }}>{selectedRep.title}</strong>
               </span>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Order:</span>
                 <div className="segmented-control" style={{ width: "auto" }}>
                   <button
@@ -1152,6 +1188,16 @@ export default function HomePage() {
                     Due First
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={resettingDrills}
+                  onClick={handleResetDrillStudio}
+                  style={{ padding: "5px 10px", fontSize: "0.76rem", color: "var(--bad)" }}
+                  title="Reset all drill progress for this repertoire so every card is due again"
+                >
+                  {resettingDrills ? "Resetting..." : "↺ Reset Drills"}
+                </button>
               </div>
             </div>
           )}

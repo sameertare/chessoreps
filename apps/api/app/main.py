@@ -1661,3 +1661,46 @@ async def review_drill(
         "due_at": next_due.isoformat(),
         "card_state": updated_state,
     }
+
+
+@app.post("/api/repertoires/{repertoire_id}/reset-drills")
+async def reset_repertoire_drills(
+    repertoire_id: UUID,
+    user_id: UUID = Query(default=DEFAULT_USER_ID),
+    auth_user_id: UUID | None = Depends(resolve_user_id_from_header),
+) -> dict:
+    """Reset all drill cards for a repertoire back to fresh / due-now state."""
+    effective_user = _effective_user_id(auth_user_id, user_id)
+    card_state, due_at = create_initial_card_state()
+    async with get_conn() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    SELECT id FROM repertoires
+                    WHERE id = %s AND user_id = %s
+                    """,
+                    (repertoire_id, effective_user),
+                )
+                if await cur.fetchone() is None:
+                    raise HTTPException(status_code=404, detail="Repertoire not found.")
+
+                await cur.execute(
+                    """
+                    UPDATE user_srs_cards c
+                    SET card_state = %s::jsonb,
+                        due_at = %s,
+                        last_reviewed_at = NULL
+                    FROM repertoire_nodes n
+                    WHERE c.node_id = n.id
+                      AND n.repertoire_id = %s
+                      AND c.user_id = %s
+                    """,
+                    (json.dumps(card_state), due_at, repertoire_id, effective_user),
+                )
+                reset_count = cur.rowcount or 0
+
+    return {
+        "repertoire_id": str(repertoire_id),
+        "reset_count": reset_count,
+    }
