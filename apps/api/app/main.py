@@ -27,6 +27,7 @@ from app.coaching import (
     active_llm_provider,
     generate_deterministic_coaching,
     generate_game_move_coaching,
+    generate_guided_review_feedback,
     maybe_enhance_with_llm,
 )
 from app.db import close_pool, get_conn, open_pool
@@ -147,6 +148,19 @@ class PositionCoachingExplainRequest(BaseModel):
     stockfish_pv_san: list[str] = Field(default_factory=list)
     user_id: UUID = DEFAULT_USER_ID
     force_refresh: bool = False
+
+
+class GuidedReviewFeedbackRequest(BaseModel):
+    fen_before: str
+    played_move_san: str
+    best_move_san: str | None = None
+    best_pv_san: list[str] = Field(default_factory=list)
+    classification: str = "mistake"
+    win_loss: float = 0.0
+    cp_loss: float = 0.0
+    opening_name: str | None = None
+    phase: str | None = None
+    user_thought: str = ""
 
 
 async def _ensure_missing_embeddings(
@@ -1001,6 +1015,29 @@ async def explain_move_coaching(
         "coaching": coaching,
         "similar_positions": similar,
     }
+
+
+@app.post("/api/coaching/guided-review")
+async def guided_review_feedback(req: GuidedReviewFeedbackRequest) -> dict:
+    try:
+        chess.Board(req.fen_before)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid FEN.") from exc
+
+    feedback = await asyncio.to_thread(
+        generate_guided_review_feedback,
+        fen_before=req.fen_before,
+        played_move_san=req.played_move_san,
+        best_move_san=req.best_move_san,
+        best_pv_san=req.best_pv_san,
+        classification=req.classification,
+        win_loss=req.win_loss,
+        cp_loss=req.cp_loss,
+        opening_name=req.opening_name,
+        phase=req.phase,
+        user_thought=req.user_thought,
+    )
+    return {"feedback": feedback}
 
 
 @app.post("/api/coaching/explain-position")

@@ -146,6 +146,60 @@ export default function GameAnalysisPanel({
   const [reportTab, setReportTab] = useState<"guided" | "overview" | "phases" | "training" | "board">("guided");
   const [guidedNotes, setGuidedNotes] = useState<Record<string, string>>({});
   const [guidedRevealed, setGuidedRevealed] = useState<Record<string, boolean>>({});
+  const [guidedFeedback, setGuidedFeedback] = useState<
+    Record<
+      string,
+      {
+        source: string;
+        acknowledgement: string;
+        what_went_wrong: string;
+        thinking_fix: string;
+        takeaway_drill: string;
+      }
+    >
+  >({});
+  const [guidedLoading, setGuidedLoading] = useState<Record<string, boolean>>({});
+  const [guidedError, setGuidedError] = useState<Record<string, string>>({});
+
+  const askGuidedCoach = useCallback(
+    async (cardKey: string, m: PhaseMoment) => {
+      setGuidedLoading((prev) => ({ ...prev, [cardKey]: true }));
+      setGuidedError((prev) => ({ ...prev, [cardKey]: "" }));
+      try {
+        const res = await apiFetch("/api/coaching/guided-review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fen_before: m.fenBefore,
+            played_move_san: m.san,
+            best_move_san: m.bestMoveSan,
+            best_pv_san: m.bestPvSan.slice(0, 6),
+            classification: m.classification,
+            win_loss: m.winLoss,
+            cp_loss: m.cpLoss,
+            opening_name: m.opening,
+            phase: m.phase,
+            user_thought: guidedNotes[cardKey] ?? "",
+          }),
+        });
+        if (!res.ok) {
+          throw new Error("Coach feedback request failed.");
+        }
+        const data = await res.json();
+        if (data?.feedback) {
+          setGuidedFeedback((prev) => ({ ...prev, [cardKey]: data.feedback }));
+        }
+      } catch (err) {
+        setGuidedError((prev) => ({
+          ...prev,
+          [cardKey]: err instanceof Error ? err.message : "Could not load coach reply.",
+        }));
+      } finally {
+        setGuidedLoading((prev) => ({ ...prev, [cardKey]: false }));
+      }
+    },
+    [guidedNotes]
+  );
 
   const [analyzing, setAnalyzing] = useState(false);
   const [progress, setProgress] = useState<{
@@ -1396,12 +1450,33 @@ export default function GameAnalysisPanel({
                           type="button"
                           className={revealed ? "btn-ghost" : "btn-primary"}
                           style={{ padding: "6px 14px", fontSize: "0.8rem" }}
-                          onClick={() =>
-                            setGuidedRevealed((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }))
-                          }
+                          disabled={Boolean(guidedLoading[cardKey])}
+                          onClick={() => {
+                            if (!revealed) {
+                              setGuidedRevealed((prev) => ({ ...prev, [cardKey]: true }));
+                              void askGuidedCoach(cardKey, m);
+                            } else {
+                              setGuidedRevealed((prev) => ({ ...prev, [cardKey]: false }));
+                            }
+                          }}
                         >
-                          {revealed ? "Hide Engine Eval" : "Reveal Stockfish 19 Eval"}
+                          {guidedLoading[cardKey]
+                            ? "Asking Coach..."
+                            : revealed
+                              ? "Hide Engine Eval"
+                              : "Reveal & Ask Coach"}
                         </button>
+                        {revealed && (
+                          <button
+                            type="button"
+                            className="btn-ghost accent"
+                            style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                            disabled={Boolean(guidedLoading[cardKey])}
+                            onClick={() => void askGuidedCoach(cardKey, m)}
+                          >
+                            Re-ask Coach
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-ghost"
@@ -1471,6 +1546,46 @@ export default function GameAnalysisPanel({
                                 <li key={i}>{tip}</li>
                               ))}
                             </ul>
+                          )}
+                          {guidedError[cardKey] && (
+                            <div style={{ color: "var(--bad)", fontSize: "0.78rem" }}>
+                              {guidedError[cardKey]}
+                            </div>
+                          )}
+                          {guidedFeedback[cardKey] && (
+                            <div
+                              style={{
+                                marginTop: "4px",
+                                padding: "10px 12px",
+                                borderRadius: "var(--radius-sm)",
+                                background: "var(--accent-soft)",
+                                border: "1px solid var(--border-strong)",
+                                display: "grid",
+                                gap: "5px",
+                                fontSize: "0.8rem",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                <strong style={{ color: "var(--accent)" }}>Coach Reply</strong>
+                                <span className="badge mono" style={{ fontSize: "0.68rem" }}>
+                                  {guidedFeedback[cardKey].source === "gemini"
+                                    ? "Gemini"
+                                    : guidedFeedback[cardKey].source === "openai"
+                                      ? "OpenAI"
+                                      : "Neuro-Symbolic"}
+                                </span>
+                              </div>
+                              <div>{guidedFeedback[cardKey].acknowledgement}</div>
+                              <div style={{ color: "var(--text-soft)" }}>
+                                {guidedFeedback[cardKey].what_went_wrong}
+                              </div>
+                              <div style={{ color: "var(--text-soft)" }}>
+                                <strong>Thinking Fix:</strong> {guidedFeedback[cardKey].thinking_fix}
+                              </div>
+                              <div style={{ color: "var(--muted)", fontSize: "0.76rem" }}>
+                                <strong>Next Drill:</strong> {guidedFeedback[cardKey].takeaway_drill}
+                              </div>
+                            </div>
                           )}
                         </div>
                       )}

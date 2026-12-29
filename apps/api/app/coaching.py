@@ -395,3 +395,123 @@ def maybe_enhance_with_llm(
         return base_coaching
 
     return base_coaching
+
+
+def _build_guided_review_fallback(
+    *,
+    played_move_san: str,
+    best_move_san: str | None,
+    best_pv_san: list[str],
+    classification: str,
+    win_loss: float,
+    cp_loss: float,
+    opening_name: str | None,
+    phase: str | None,
+    user_thought: str,
+) -> dict[str, Any]:
+    thought = user_thought.strip()
+    best_label = best_move_san or "the engine line"
+    pv_text = " ".join(best_pv_san[:5]) if best_pv_san else best_label
+    phase_label = (phase or "critical").capitalize()
+
+    if thought:
+        snippet = thought[:140] + ("..." if len(thought) > 140 else "")
+        acknowledgement = (
+            f'You noted: "{snippet}" — checking the intent behind {played_move_san} is the right habit.'
+        )
+    else:
+        acknowledgement = (
+            f"Reviewing {played_move_san} in the {phase_label.lower()} phase"
+            + (f" ({opening_name})" if opening_name else "")
+            + "."
+        )
+
+    what_went_wrong = (
+        f"{played_move_san} was classified as a {classification} "
+        f"(-{win_loss:.1f}% win chance, {round(cp_loss)} cp loss). "
+        f"Stockfish prefers {best_label} (line: {pv_text})."
+    )
+    thinking_fix = (
+        f"Before playing {played_move_san}, run a 3-step check: "
+        "(1) opponent's checks/captures/threats, "
+        "(2) your forcing candidate moves, "
+        f"(3) compare your plan against {best_label}."
+    )
+    takeaway_drill = (
+        f"Spar this position from before {played_move_san} against Maia-2 and find {best_label} without hints."
+    )
+    return {
+        "source": "neuro-symbolic",
+        "acknowledgement": acknowledgement,
+        "what_went_wrong": what_went_wrong,
+        "thinking_fix": thinking_fix,
+        "takeaway_drill": takeaway_drill,
+    }
+
+
+def generate_guided_review_feedback(
+    *,
+    fen_before: str,
+    played_move_san: str,
+    best_move_san: str | None,
+    best_pv_san: list[str],
+    classification: str,
+    win_loss: float,
+    cp_loss: float,
+    opening_name: str | None,
+    phase: str | None,
+    user_thought: str,
+) -> dict[str, Any]:
+    """Generate a thought-first coaching reply to a player's reasoning on a critical moment."""
+    fallback = _build_guided_review_fallback(
+        played_move_san=played_move_san,
+        best_move_san=best_move_san,
+        best_pv_san=best_pv_san,
+        classification=classification,
+        win_loss=win_loss,
+        cp_loss=cp_loss,
+        opening_name=opening_name,
+        phase=phase,
+        user_thought=user_thought,
+    )
+
+    provider = active_llm_provider()
+    if provider == "neuro-symbolic":
+        return fallback
+
+    best_label = best_move_san or "the engine move"
+    pv_text = " ".join(best_pv_san[:6]) if best_pv_san else best_label
+    prompt = (
+        "You are a concise, encouraging chess coach doing a thought-first game review.\n"
+        f"Position FEN: {fen_before}\n"
+        f"Phase: {phase or 'unknown'} | Opening: {opening_name or 'unknown'}\n"
+        f"Move played: {played_move_san} ({classification}, -{win_loss:.1f}% win, {round(cp_loss)} cp loss)\n"
+        f"Stockfish best move: {best_label} | PV: {pv_text}\n"
+        f"Player's stated thinking: {user_thought.strip() or '(Player did not type a thought yet.)'}\n\n"
+        "Respond ONLY with valid JSON containing these 4 string keys:\n"
+        '{"acknowledgement": "1 sentence addressing the player\'s thinking directly", '
+        '"what_went_wrong": "1-2 concrete sentences comparing played move vs best move", '
+        '"thinking_fix": "1 actionable mental habit / checklist step", '
+        '"takeaway_drill": "1 short drill suggestion"}'
+    )
+    try:
+        if provider == "gemini":
+            api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+            parsed = _call_gemini(prompt, api_key)
+        elif provider == "openai":
+            api_key = os.getenv("OPENAI_API_KEY") or ""
+            parsed = _call_openai(prompt, api_key)
+        else:
+            return fallback
+
+        if not isinstance(parsed, dict):
+            return fallback
+        return {
+            "source": provider,
+            "acknowledgement": str(parsed.get("acknowledgement") or fallback["acknowledgement"]),
+            "what_went_wrong": str(parsed.get("what_went_wrong") or fallback["what_went_wrong"]),
+            "thinking_fix": str(parsed.get("thinking_fix") or fallback["thinking_fix"]),
+            "takeaway_drill": str(parsed.get("takeaway_drill") or fallback["takeaway_drill"]),
+        }
+    except Exception:
+        return fallback
