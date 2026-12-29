@@ -136,7 +136,7 @@ export default function AnalyticsPanel({
   if (loading && !data) {
     return (
       <div className="surface-card" style={{ padding: "24px", color: "var(--muted)" }}>
-        Loading FSRS analytics...
+        Loading insights...
       </div>
     );
   }
@@ -178,7 +178,7 @@ export default function AnalyticsPanel({
           }}
         >
           <div>
-            <strong style={{ fontSize: "0.98rem" }}>FSRS Retention &amp; Progress</strong>
+            <strong style={{ fontSize: "0.98rem" }}>Insights &amp; Progress</strong>
             <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginTop: "2px" }}>
               Memory stability, difficulty, and weakest repertoire moves
             </div>

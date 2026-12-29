@@ -374,7 +374,7 @@ export default function ExternalImportPanel({
             title={
               side === "both"
                 ? "Select White or Black to save a drill repertoire"
-                : "Merge games into a repertoire and create FSRS drill cards"
+                : "Merge games into a repertoire and create drill cards"
             }
           >
             {loading ? "Fetching & Merging..." : "Import Combined Tree to Repertoire"}

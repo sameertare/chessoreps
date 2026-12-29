@@ -442,7 +442,7 @@ export default function HomePage() {
           <div>
             <h1 className="brand-title">FirstMove</h1>
             <p className="brand-subtitle">
-              Opening Repertoire &amp; FSRS Spaced-Repetition Studio
+              Guided Training &amp; Opening Studio
             </p>
           </div>
         </div>
@@ -657,7 +657,7 @@ export default function HomePage() {
               type="button"
               className={`feature-nav-btn ${viewTab === "drill" ? "active" : ""}`}
               onClick={() => setViewTab("drill")}
-              title="FSRS spaced repetition & Gemini Coach"
+              title="Spaced repetition drills & Gemini Coach"
             >
               <span>♟</span>
               <span>Drill Studio</span>
@@ -708,7 +708,7 @@ export default function HomePage() {
               type="button"
               className={`feature-nav-btn ${viewTab === "analytics" ? "active" : ""}`}
               onClick={() => setViewTab("analytics")}
-              title="FSRS retention, weak lines & pgvector sync"
+              title="Memory retention, weak lines & pgvector sync"
             >
               <span>📊</span>
               <span>Insights</span>
@@ -953,7 +953,7 @@ export default function HomePage() {
                     Fix the thinking. The rating follows.
                   </h2>
                   <p style={{ margin: 0, color: "var(--text-soft)", fontSize: "0.95rem", lineHeight: 1.55 }}>
-                    Review your games through guided critical moments first, turn real mistakes into FSRS spaced-repetition drills, and spar key positions against human-like Maia-2.
+                    Review your games through guided critical moments first, turn real mistakes into spaced-repetition drills, and spar key positions against human-like Maia-2.
                   </p>
                 </div>
 
@@ -972,7 +972,7 @@ export default function HomePage() {
                     style={{ padding: "10px 16px", fontSize: "0.88rem" }}
                     onClick={() => setViewTab("drill")}
                   >
-                    ♟ Start FSRS Drills{totalDue > 0 ? ` (${totalDue} due)` : ""}
+                    ♟ Start Drills{totalDue > 0 ? ` (${totalDue} due)` : ""}
                   </button>
                   <button
                     type="button"
@@ -1016,7 +1016,7 @@ export default function HomePage() {
                         {totalDue} due
                       </span>
                     </div>
-                    <strong style={{ fontSize: "0.98rem", color: "var(--text)" }}>Review Due FSRS Drills</strong>
+                    <strong style={{ fontSize: "0.98rem", color: "var(--text)" }}>Review Due Drills</strong>
                     <span style={{ fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.45 }}>
                       Keep your opening lines sharp with active recall and spaced repetition.
                     </span>

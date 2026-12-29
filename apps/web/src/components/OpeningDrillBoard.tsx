@@ -197,22 +197,33 @@ export default function OpeningDrillBoard({
   const handlePreviewStep = (index: number | null) => {
     if (!cgRef.current) return;
     if (index === null) {
-      const chess = new Chess(initialFen);
-      chessRef.current = chess;
-      const turnColor = chess.turn() === "w" ? "white" : "black";
       setPreviewIdx(null);
-      setStatus("prompt");
-      setPlayedSan(null);
-      cgRef.current.set({
-        fen: initialFen,
-        turnColor,
-        lastMove: lastLineMove ? uciToKeys(lastLineMove.move_uci) : undefined,
-        movable: {
-          color: turnColor,
-          dests: computeDests(chess),
-        },
-      });
-      cgRef.current.setAutoShapes([]);
+      const chess = new Chess(initialFen);
+      const [expectedOrig, expectedDest] = uciToKeys(card.move_uci);
+      if (status === "prompt") {
+        chessRef.current = chess;
+        const turnColor = chess.turn() === "w" ? "white" : "black";
+        cgRef.current.set({
+          fen: initialFen,
+          turnColor,
+          lastMove: lastLineMove ? uciToKeys(lastLineMove.move_uci) : undefined,
+          movable: {
+            color: turnColor,
+            dests: computeDests(chess),
+          },
+        });
+        cgRef.current.setAutoShapes([]);
+      } else {
+        const promo = card.move_uci.length > 4 ? card.move_uci[4] : undefined;
+        chess.move({ from: expectedOrig as Square, to: expectedDest as Square, promotion: promo });
+        chessRef.current = chess;
+        cgRef.current.set({
+          fen: chess.fen(),
+          lastMove: [expectedOrig, expectedDest],
+          movable: { color: undefined, dests: new Map() },
+        });
+        cgRef.current.setAutoShapes([{ orig: expectedOrig, dest: expectedDest, brush: "green" }]);
+      }
       return;
     }
 
@@ -230,10 +241,22 @@ export default function OpeningDrillBoard({
   const handleShowHint = useCallback(() => {
     if (!cgRef.current) return;
     const [expectedOrig, expectedDest] = uciToKeys(card.move_uci);
+    if (previewIdx !== null) {
+      const chess = new Chess(initialFen);
+      chessRef.current = chess;
+      const turnColor = chess.turn() === "w" ? "white" : "black";
+      setPreviewIdx(null);
+      cgRef.current.set({
+        fen: initialFen,
+        turnColor,
+        lastMove: lastLineMove ? uciToKeys(lastLineMove.move_uci) : undefined,
+        movable: { color: turnColor, dests: computeDests(chess) },
+      });
+    }
     cgRef.current.setAutoShapes([
       { orig: expectedOrig, dest: expectedDest, brush: "green" },
     ]);
-  }, [card.move_uci]);
+  }, [card.move_uci, initialFen, lastLineMove, previewIdx]);
 
   const handleRevealMove = () => {
     if (!cgRef.current) return;
@@ -247,10 +270,12 @@ export default function OpeningDrillBoard({
     });
     if (!moveObj) return;
 
+    setPreviewIdx(null);
     setPlayedSan(moveObj.san);
     setStatus("revealed");
     cgRef.current.set({
       fen: chess.fen(),
+      lastMove: [expectedOrig, expectedDest],
       movable: { color: undefined, dests: new Map() },
     });
     cgRef.current.setAutoShapes([
@@ -263,11 +288,13 @@ export default function OpeningDrillBoard({
     const chess = new Chess(initialFen);
     chessRef.current = chess;
     const turnColor = chess.turn() === "w" ? "white" : "black";
+    setPreviewIdx(null);
     setStatus("prompt");
     setPlayedSan(null);
     cgRef.current.set({
       fen: initialFen,
       turnColor,
+      lastMove: lastLineMove ? uciToKeys(lastLineMove.move_uci) : undefined,
       movable: {
         color: turnColor,
         dests: computeDests(chess),
