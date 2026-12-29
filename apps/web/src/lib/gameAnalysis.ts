@@ -1847,6 +1847,10 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
   );
   const strongestPhase = sortedByAcc[0] ?? null;
   const weakestPhase = sortedByAcc.length > 1 ? sortedByAcc[sortedByAcc.length - 1] : null;
+  const hasRealWeakestPhase =
+    weakestPhase !== null &&
+    ((weakestPhase.data.accuracy ?? 100) < 90 ||
+      weakestPhase.data.counts.mistake + weakestPhase.data.counts.blunder > 0);
 
   const subject = report.perspectivePlayer || "All analyzed sides";
   const wld = report.wldOverall;
@@ -1888,7 +1892,7 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     return `G${m.gameIndex + 1}${oppTag}: ${mv}${bestSuffix}`;
   };
 
-  if (weakestPhase) {
+  if (hasRealWeakestPhase && weakestPhase) {
     const errCount = weakestPhase.data.counts.mistake + weakestPhase.data.counts.blunder;
     const refs = weakestPhase.data.weaknesses
       .slice(0, 3)

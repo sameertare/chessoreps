@@ -14,7 +14,6 @@ import {
 import {
   formatStockfishScore,
   normalizeScoreForWhite,
-  type AnalysisEngineId,
   type EngineStatus,
   type MaiaMovePrediction,
   type StockfishEval,
@@ -100,17 +99,12 @@ export default function MaiaSparBoard({
   const chessRef = useRef<Chess>(new Chess());
   const maiaWorkerRef = useRef<Worker | null>(null);
   const sfWorkerRef = useRef<Worker | null>(null);
-  const lc0WorkerRef = useRef<Worker | null>(null);
   const pendingMaiaFenRef = useRef<string | null>(null);
 
-  const [analysisEngine, setAnalysisEngine] = useState<AnalysisEngineId>("stockfish");
-  const activeEngineRef = useRef<AnalysisEngineId>("stockfish");
-  activeEngineRef.current = analysisEngine;
   const [elo, setElo] = useState<MaiaEloBucket>(1500);
   const [replyStyle, setReplyStyle] = useState<"weighted" | "top">("weighted");
   const [engineStatus, setEngineStatus] = useState<EngineStatus>({
     stockfish: "idle",
-    lc0: "idle",
     maia: "idle",
   });
   const [fen, setFen] = useState<string>(() => new Chess().fen());
@@ -164,21 +158,12 @@ export default function MaiaSparBoard({
         });
         cgRef.current.setAutoShapes(shapes);
       }
-      if (analysisEngine === "stockfish") {
-        lc0WorkerRef.current?.postMessage({ type: "stop" });
-        if (engineStatus.stockfish === "ready" && sfWorkerRef.current && !chess.isGameOver()) {
-          setRawSfEval(null);
-          sfWorkerRef.current.postMessage({ type: "analyze", fen: nextFen, depth: 12 });
-        }
-      } else {
-        sfWorkerRef.current?.postMessage({ type: "stop" });
-        if (engineStatus.lc0 === "ready" && lc0WorkerRef.current && !chess.isGameOver()) {
-          setRawSfEval(null);
-          lc0WorkerRef.current.postMessage({ type: "analyze", fen: nextFen });
-        }
+      if (engineStatus.stockfish === "ready" && sfWorkerRef.current && !chess.isGameOver()) {
+        setRawSfEval(null);
+        sfWorkerRef.current.postMessage({ type: "analyze", fen: nextFen, depth: 12 });
       }
     },
-    [analysisEngine, engineStatus.stockfish, engineStatus.lc0, side, userTurnCode]
+    [engineStatus.stockfish, side, userTurnCode]
   );
 
   const handleUserMove = useCallback(
@@ -253,7 +238,6 @@ export default function MaiaSparBoard({
 
   useEffect(() => {
     const sfWorker = new Worker(new URL("../workers/stockfish.worker.ts", import.meta.url));
-    const lc0Worker = new Worker(new URL("../workers/lc0.worker.ts", import.meta.url));
     const maiaWorker = new Worker(new URL("../workers/maia.worker.ts", import.meta.url));
 
     sfWorker.onmessage = (event: MessageEvent) => {
@@ -265,28 +249,6 @@ export default function MaiaSparBoard({
           stockfishMessage: msg.message,
         }));
       } else if (msg.type === "eval" || msg.type === "bestmove") {
-        if (activeEngineRef.current !== "stockfish") return;
-        if (msg.fen && msg.fen !== chessRef.current.fen()) return;
-        setRawSfEval({
-          depth: msg.depth,
-          scoreType: msg.scoreType,
-          scoreValue: msg.scoreValue,
-          bestMoveUci: msg.bestMoveUci,
-          pv: msg.pv ?? [],
-        });
-      }
-    };
-
-    lc0Worker.onmessage = (event: MessageEvent) => {
-      const msg = event.data;
-      if (msg.type === "status") {
-        setEngineStatus((prev) => ({
-          ...prev,
-          lc0: msg.status,
-          lc0Message: msg.message,
-        }));
-      } else if (msg.type === "eval" || msg.type === "bestmove") {
-        if (activeEngineRef.current !== "lc0") return;
         if (msg.fen && msg.fen !== chessRef.current.fen()) return;
         setRawSfEval({
           depth: msg.depth,
@@ -300,17 +262,13 @@ export default function MaiaSparBoard({
 
     maiaWorkerRef.current = maiaWorker;
     sfWorkerRef.current = sfWorker;
-    lc0WorkerRef.current = lc0Worker;
     sfWorker.postMessage({ type: "init" });
-    lc0Worker.postMessage({ type: "init" });
     maiaWorker.postMessage({ type: "init" });
 
     return () => {
       sfWorker.terminate();
-      lc0Worker.terminate();
       maiaWorker.terminate();
       sfWorkerRef.current = null;
-      lc0WorkerRef.current = null;
       maiaWorkerRef.current = null;
     };
   }, []);
@@ -579,16 +537,6 @@ export default function MaiaSparBoard({
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
-            <select
-              className="select-input mono"
-              value={analysisEngine}
-              onChange={(e) => setAnalysisEngine(e.target.value as AnalysisEngineId)}
-              style={{ width: "auto", padding: "4px 8px", fontSize: "0.78rem" }}
-              title="Choose evaluation engine"
-            >
-              <option value="stockfish">Eval: Stockfish 19 (Full)</option>
-              <option value="lc0">Eval: Leela Chess Zero (Lc0)</option>
-            </select>
             <span className="badge mono" style={{ fontSize: "0.74rem" }}>
               <span className={`status-dot ${engineStatus.maia}`} />
               Maia-2
