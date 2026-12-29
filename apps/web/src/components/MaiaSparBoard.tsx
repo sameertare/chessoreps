@@ -40,6 +40,8 @@ interface MaiaSparBoardProps {
 
 interface SparMoveEntry {
   ply: number;
+  moveNum: number;
+  color: "w" | "b";
   san: string;
   uci: string;
   by: "user" | "maia";
@@ -158,13 +160,26 @@ export default function MaiaSparBoard({
         });
         cgRef.current.setAutoShapes(shapes);
       }
-      if (engineStatus.stockfish === "ready" && sfWorkerRef.current && !chess.isGameOver()) {
+      if (engineStatus.stockfish === "ready" && sfWorkerRef.current) {
         setRawSfEval(null);
-        sfWorkerRef.current.postMessage({ type: "analyze", fen: nextFen, depth: 12 });
+        if (!chess.isGameOver()) {
+          sfWorkerRef.current.postMessage({ type: "analyze", fen: nextFen, depth: 12 });
+        } else {
+          sfWorkerRef.current.postMessage({ type: "stop" });
+        }
       }
     },
     [engineStatus.stockfish, side, userTurnCode]
   );
+
+  // Run Stockfish eval once worker becomes ready (including initial position)
+  useEffect(() => {
+    const chess = chessRef.current;
+    if (engineStatus.stockfish === "ready" && sfWorkerRef.current && !chess.isGameOver()) {
+      setRawSfEval(null);
+      sfWorkerRef.current.postMessage({ type: "analyze", fen: chess.fen(), depth: 12 });
+    }
+  }, [engineStatus.stockfish, gameEpoch]);
 
   const handleUserMove = useCallback(
     (orig: Key, dest: Key) => {
@@ -172,11 +187,17 @@ export default function MaiaSparBoard({
       if (chess.turn() !== userTurnCode) return;
 
       const parentNorm = normalizeFen4(chess.fen());
-      const moveObj = chess.move({
-        from: orig as Square,
-        to: dest as Square,
-        promotion: "q",
-      });
+      const moveNum = Number(chess.fen().split(/\s+/)[5] ?? "1") || 1;
+      let moveObj;
+      try {
+        moveObj = chess.move({
+          from: orig as Square,
+          to: dest as Square,
+          promotion: "q",
+        });
+      } catch {
+        return;
+      }
       if (!moveObj) return;
 
       const playedUci = `${moveObj.from}${moveObj.to}${moveObj.promotion ?? ""}`;
@@ -220,6 +241,8 @@ export default function MaiaSparBoard({
         ...prev,
         {
           ply: prev.length + 1,
+          moveNum,
+          color: moveObj.color,
           san: moveObj.san,
           uci: playedUci,
           by: "user",
@@ -291,18 +314,27 @@ export default function MaiaSparBoard({
       if (msg.type === "predictions") {
         const chess = chessRef.current;
         if (chess.isGameOver() || chess.turn() === userTurnCode) return;
+        const currentClean = cleanCastlingFen(chess.fen());
         if (pendingMaiaFenRef.current !== chess.fen()) return;
+        if (msg.fen && msg.fen !== currentClean) return;
+        if (msg.elo && msg.elo !== elo) return;
         pendingMaiaFenRef.current = null;
 
         const chosen = pickMaiaMove(msg.predictions ?? [], replyStyle);
         if (!chosen) return;
 
         const parentNorm = normalizeFen4(chess.fen());
-        const moveObj = chess.move({
-          from: chosen.uci.slice(0, 2) as Square,
-          to: chosen.uci.slice(2, 4) as Square,
-          promotion: chosen.uci.length > 4 ? chosen.uci[4] : undefined,
-        });
+        const moveNum = Number(chess.fen().split(/\s+/)[5] ?? "1") || 1;
+        let moveObj;
+        try {
+          moveObj = chess.move({
+            from: chosen.uci.slice(0, 2) as Square,
+            to: chosen.uci.slice(2, 4) as Square,
+            promotion: chosen.uci.length > 4 ? chosen.uci[4] : undefined,
+          });
+        } catch {
+          return;
+        }
         if (!moveObj) return;
 
         const bookReplies = (edgesByParent.get(parentNorm) ?? []).filter(
@@ -324,6 +356,8 @@ export default function MaiaSparBoard({
           ...prev,
           {
             ply: prev.length + 1,
+            moveNum,
+            color: moveObj.color,
             san: moveObj.san,
             uci: chosen.uci,
             by: "maia",
@@ -360,6 +394,7 @@ export default function MaiaSparBoard({
             : "New sparring game — Maia-2 is thinking as White...",
       detail: badCustomFen ? null : customPosition?.detail ?? null,
     });
+    setGameEpoch((n) => n + 1);
     syncBoard();
   }, [customPosition, side, syncBoard]);
 
@@ -439,11 +474,18 @@ export default function MaiaSparBoard({
   useEffect(() => {
     const chess = chessRef.current;
     if (chess.isGameOver()) {
+      const reason = chess.isCheckmate()
+        ? "Game over — checkmate!"
+        : chess.isStalemate()
+          ? "Game over — stalemate draw."
+          : chess.isThreefoldRepetition()
+            ? "Game over — draw by repetition."
+            : chess.isInsufficientMaterial()
+              ? "Game over — draw (insufficient material)."
+              : "Game over — draw.";
       setBanner({
         kind: "info",
-        text: chess.isCheckmate()
-          ? "Game over — checkmate!"
-          : "Game over — draw.",
+        text: reason,
       });
       return;
     }
@@ -481,12 +523,14 @@ export default function MaiaSparBoard({
       chess.undo();
       popped = 2;
     }
-    setHistory((prev) => prev.slice(0, Math.max(0, prev.length - popped)));
+    const nextHistory = history.slice(0, Math.max(0, history.length - popped));
+    const prevLastMove = nextHistory.length > 0 ? nextHistory[nextHistory.length - 1].uci : undefined;
+    setHistory(nextHistory);
     setBanner({
       kind: "info",
       text: "Move undone — try another continuation.",
     });
-    syncBoard();
+    syncBoard(prevLastMove);
   };
 
   const handleBookHint = () => {
@@ -594,6 +638,11 @@ export default function MaiaSparBoard({
               {banner.detail}
             </p>
           )}
+          {(engineStatus.maia === "error" || engineStatus.maia === "missing") && (
+            <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--bad)", lineHeight: 1.4 }}>
+              Maia-2 unavailable: {engineStatus.maiaMessage ?? engineStatus.maia}
+            </p>
+          )}
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
@@ -632,9 +681,11 @@ export default function MaiaSparBoard({
               fontSize: "0.76rem",
             }}
           >
-            {history.map((m) => {
-              const num = Math.ceil(m.ply / 2);
-              const label = m.ply % 2 === 1 ? `${num}. ${m.san}` : m.san;
+            {history.map((m, idx) => {
+              const showNum = m.color === "w" || idx === 0;
+              const label = showNum
+                ? `${m.moveNum}${m.color === "w" ? "." : "..."} ${m.san}`
+                : m.san;
               const color =
                 m.status === "deviation"
                   ? "var(--bad)"
