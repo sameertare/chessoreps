@@ -127,6 +127,7 @@ class CoachingExplainRequest(BaseModel):
     maia_elo: int | None = None
     stockfish_eval_cp: int | None = None
     stockfish_pv: list[str] = Field(default_factory=list)
+    provider: str | None = None
     force_refresh: bool = False
 
 
@@ -146,6 +147,7 @@ class PositionCoachingExplainRequest(BaseModel):
     maia_elo: int | None = None
     stockfish_eval_cp: int | None = None
     stockfish_pv_san: list[str] = Field(default_factory=list)
+    provider: str | None = None
     user_id: UUID = DEFAULT_USER_ID
     force_refresh: bool = False
 
@@ -161,6 +163,7 @@ class GuidedReviewFeedbackRequest(BaseModel):
     opening_name: str | None = None
     phase: str | None = None
     user_thought: str = ""
+    provider: str | None = None
 
 
 async def _ensure_missing_embeddings(
@@ -927,7 +930,7 @@ async def explain_move_coaching(
                 if node is None:
                     raise HTTPException(status_code=404, detail="Repertoire node not found.")
 
-                provider = active_llm_provider()
+                provider = active_llm_provider(req.provider)
                 pv_key = ",".join(req.stockfish_pv[:6]) if req.stockfish_pv else "none"
                 eval_key = str(req.stockfish_eval_cp) if req.stockfish_eval_cp is not None else "none"
                 prob_key = (
@@ -985,6 +988,7 @@ async def explain_move_coaching(
                         expected_move_san=node["move_san"],
                         opening_name=node["opening_name"],
                         human_move_san=req.human_move_san,
+                        provider_override=req.provider,
                     )
                     await cur.execute(
                         """
@@ -1036,6 +1040,7 @@ async def guided_review_feedback(req: GuidedReviewFeedbackRequest) -> dict:
         opening_name=req.opening_name,
         phase=req.phase,
         user_thought=req.user_thought,
+        provider_override=req.provider,
     )
     return {"feedback": feedback}
 
@@ -1064,7 +1069,7 @@ async def explain_arbitrary_position(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid FEN or illegal move UCI.") from exc
 
-    provider = active_llm_provider()
+    provider = active_llm_provider(req.provider)
     norm_fen = " ".join(req.fen_before.strip().split()[:4])
     pv_key = ",".join(req.stockfish_pv_san[:6]) if req.stockfish_pv_san else "none"
     eval_key = str(req.stockfish_eval_cp) if req.stockfish_eval_cp is not None else "none"
@@ -1119,6 +1124,7 @@ async def explain_arbitrary_position(
                         expected_move_san=req.best_move_san or req.played_move_san,
                         opening_name=req.opening_name,
                         human_move_san=req.human_move_san,
+                        provider_override=req.provider,
                     )
                     await cur.execute(
                         """

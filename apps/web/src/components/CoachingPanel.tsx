@@ -52,6 +52,7 @@ export default function CoachingPanel({
   whiteEval,
 }: CoachingPanelProps) {
   const [loading, setLoading] = useState(false);
+  const [provider, setProvider] = useState<"auto" | "gemini" | "openai" | "neuro-symbolic">("auto");
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<CoachingResponse | null>(null);
   const requestIdRef = useRef(0);
@@ -87,6 +88,7 @@ export default function CoachingPanel({
           maia_elo: maiaElo,
           stockfish_eval_cp: evalCp,
           stockfish_pv: whiteEval?.pv ?? [],
+          provider,
           force_refresh: forceRefresh,
         }),
       });
@@ -141,7 +143,22 @@ export default function CoachingPanel({
           )}
         </div>
 
-        <div style={{ display: "flex", gap: "6px" }}>
+        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+          <select
+            className="select-input mono"
+            value={provider}
+            disabled={loading}
+            onChange={(e) =>
+              setProvider(e.target.value as "auto" | "gemini" | "openai" | "neuro-symbolic")
+            }
+            style={{ width: "auto", padding: "4px 8px", fontSize: "0.74rem" }}
+            title="Choose AI coach provider (falls back to Neuro-Symbolic if API key is not configured on the server)"
+          >
+            <option value="auto">Coach: Auto</option>
+            <option value="gemini">Coach: Gemini</option>
+            <option value="openai">Coach: OpenAI</option>
+            <option value="neuro-symbolic">Coach: Built-in</option>
+          </select>
           <button
             type="button"
             className="btn-ghost accent"

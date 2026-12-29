@@ -146,6 +146,7 @@ export default function GameAnalysisPanel({
   const [reportTab, setReportTab] = useState<"guided" | "overview" | "phases" | "training" | "board">("guided");
   const [guidedNotes, setGuidedNotes] = useState<Record<string, string>>({});
   const [guidedRevealed, setGuidedRevealed] = useState<Record<string, boolean>>({});
+  const [coachProvider, setCoachProvider] = useState<"auto" | "gemini" | "openai" | "neuro-symbolic">("auto");
   const [guidedFeedback, setGuidedFeedback] = useState<
     Record<
       string,
@@ -180,6 +181,7 @@ export default function GameAnalysisPanel({
             opening_name: m.opening,
             phase: m.phase,
             user_thought: guidedNotes[cardKey] ?? "",
+            provider: coachProvider,
           }),
         });
         if (!res.ok) {
@@ -1375,9 +1377,25 @@ export default function GameAnalysisPanel({
                   background: "var(--bg-inset)",
                 }}
               >
-                <strong style={{ fontSize: "0.94rem" }}>
-                  Thought-First Guided Review (Top Critical Moments)
-                </strong>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <strong style={{ fontSize: "0.94rem" }}>
+                    Thought-First Guided Review (Top Critical Moments)
+                  </strong>
+                  <select
+                    className="select-input mono"
+                    value={coachProvider}
+                    onChange={(e) =>
+                      setCoachProvider(e.target.value as "auto" | "gemini" | "openai" | "neuro-symbolic")
+                    }
+                    style={{ width: "auto", padding: "4px 8px", fontSize: "0.74rem" }}
+                    title="Choose AI coach provider (falls back to Neuro-Symbolic if API key is not set)"
+                  >
+                    <option value="auto">Coach: Auto</option>
+                    <option value="gemini">Coach: Gemini</option>
+                    <option value="openai">Coach: OpenAI</option>
+                    <option value="neuro-symbolic">Coach: Built-in</option>
+                  </select>
+                </div>
                 <span style={{ fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.45 }}>
                   Pause before checking Stockfish 19: jot down what you were thinking or which candidate move you&apos;d pick, then reveal the engine line to compare your reasoning.
                 </span>

@@ -260,16 +260,17 @@ def generate_game_move_coaching(
     }
 
 
-def active_llm_provider() -> str:
+def active_llm_provider(preferred_override: str | None = None) -> str:
     """Return configured LLM provider ('gemini', 'openai', or 'neuro-symbolic')."""
-    preferred = os.getenv("CHESSOPREPS_COACH_PROVIDER", "auto").strip().lower()
+    raw = preferred_override if preferred_override and preferred_override.strip() else os.getenv("CHESSOPREPS_COACH_PROVIDER", "auto")
+    preferred = raw.strip().lower()
     has_gemini = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     has_openai = bool(os.getenv("OPENAI_API_KEY"))
 
-    if preferred == "gemini" and has_gemini:
-        return "gemini"
-    if preferred == "openai" and has_openai:
-        return "openai"
+    if preferred == "gemini":
+        return "gemini" if has_gemini else "neuro-symbolic"
+    if preferred == "openai":
+        return "openai" if has_openai else "neuro-symbolic"
     if preferred in ("none", "off", "neuro-symbolic"):
         return "neuro-symbolic"
     if has_gemini:
@@ -373,9 +374,10 @@ def maybe_enhance_with_llm(
     expected_move_san: str,
     opening_name: str | None,
     human_move_san: str | None,
+    provider_override: str | None = None,
 ) -> dict[str, Any]:
     """Optionally polish coaching text with Gemini or OpenAI when an API key is configured."""
-    provider = active_llm_provider()
+    provider = active_llm_provider(provider_override)
     if provider == "neuro-symbolic":
         return base_coaching
 
@@ -461,6 +463,7 @@ def generate_guided_review_feedback(
     opening_name: str | None,
     phase: str | None,
     user_thought: str,
+    provider_override: str | None = None,
 ) -> dict[str, Any]:
     """Generate a thought-first coaching reply to a player's reasoning on a critical moment."""
     fallback = _build_guided_review_fallback(
@@ -475,7 +478,7 @@ def generate_guided_review_feedback(
         user_thought=user_thought,
     )
 
-    provider = active_llm_provider()
+    provider = active_llm_provider(provider_override)
     if provider == "neuro-symbolic":
         return fallback
 
