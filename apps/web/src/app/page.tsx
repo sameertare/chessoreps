@@ -711,7 +711,7 @@ export default function HomePage() {
               title="FSRS retention, weak lines & pgvector sync"
             >
               <span>📊</span>
-              <span>FSRS Analytics</span>
+              <span>Insights</span>
             </button>
 
             <button
@@ -1105,7 +1105,7 @@ export default function HomePage() {
                       🌿 Repertoire Lines
                     </button>
                     <button type="button" className="btn-ghost" onClick={() => setViewTab("analytics")}>
-                      📊 FSRS Analytics
+                      📊 Insights
                     </button>
                     <button type="button" className="btn-ghost" onClick={() => setViewTab("swiss")}>
                       🏆 Swiss Pairings
