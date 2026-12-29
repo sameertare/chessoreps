@@ -344,8 +344,11 @@ function parseRoundResultCell(raw: string | undefined): {
     };
   }
 
-  if (/^(?:\+|1F|1B|-B-|BYE|B)$/i.test(s)) {
+  if (/^(?:1B|-B-|BYE|B)$/i.test(s)) {
     return { points: 1, isFullBye: true };
+  }
+  if (/^(?:\+|1F)$/i.test(s)) {
+    return { points: 1, isFullBye: false };
   }
   if (/^(?:½|0\.5|1\/2|H|-H-|½B|0\.5B)$/i.test(s)) {
     return { points: 0.5 };
@@ -695,10 +698,13 @@ function chooseBoardColors(
         : a.player.startRank <= b.player.startRank;
   const higher = higherFirst ? a : b;
   const lower = higherFirst ? b : a;
-  if (boardIndexZeroBased % 2 === 0) {
-    return { white: higher, black: lower, colorViolation: ab.violation };
-  }
-  return { white: lower, black: higher, colorViolation: ba.violation };
+  const chosenWhite = boardIndexZeroBased % 2 === 0 ? higher : lower;
+  const chosenBlack = chosenWhite === a ? b : a;
+  return {
+    white: chosenWhite,
+    black: chosenBlack,
+    colorViolation: chosenWhite === a ? ab.violation : ba.violation,
+  };
 }
 
 function pairScoreEdgeCost(

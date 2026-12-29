@@ -64,6 +64,7 @@ export default function AnalyticsPanel({
   const [indexMessage, setIndexMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -72,20 +73,31 @@ export default function AnalyticsPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (!selectedRepId) {
+      setScopeSelected(false);
+    }
+  }, [selectedRepId]);
+
   const fetchAnalytics = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const qs =
         scopeSelected && selectedRepId ? `?repertoire_id=${selectedRepId}` : "";
       const res = await apiFetch(`/api/analytics${qs}`);
-      if (!res.ok) throw new Error("Failed to load FSRS analytics");
+      if (!res.ok) throw new Error("Failed to load insights");
       const json: AnalyticsResponse = await res.json();
+      if (!mountedRef.current || fetchSeqRef.current !== seq) return;
       setData(json);
     } catch (err) {
+      if (!mountedRef.current || fetchSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : "Analytics error");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && fetchSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [scopeSelected, selectedRepId]);
 

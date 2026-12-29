@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type BoardResult,
   type ByeType,
@@ -58,8 +58,20 @@ export default function SwissPairingsPanel() {
   const [boardResults, setBoardResults] = useState<Record<number, BoardResult>>({});
   const [roundActionError, setRoundActionError] = useState<string | null>(null);
   const [copiedNote, setCopiedNote] = useState<string | null>(null);
+  const skipClearResultsRef = useRef(false);
+  const noteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    return () => {
+      if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (skipClearResultsRef.current) {
+      skipClearResultsRef.current = false;
+      return;
+    }
     setBoardResults({});
   }, [targetRound, accelerated, acceleratedRounds, oddByePoints, forbidRepeatOpponents, rawTable]);
 
@@ -119,6 +131,8 @@ export default function SwissPairingsPanel() {
     const quick = parseTournamentTable(nextText, targetRound);
     if (quick.columns.roundColumns.length > 0 && quick.inferredRound !== targetRound) {
       setTargetRound(quick.inferredRound);
+    } else if (quick.columns.roundColumns.length === 0 && targetRound !== 1) {
+      setTargetRound(1);
     }
   };
 
@@ -149,7 +163,8 @@ export default function SwissPairingsPanel() {
       setBoardResults({});
       setByeOverrides({});
       setCopiedNote(`Committed Round ${targetRound} results → Generated Round ${targetRound + 1}`);
-      setTimeout(() => setCopiedNote(null), 3500);
+      if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
+      noteTimerRef.current = setTimeout(() => setCopiedNote(null), 3500);
     } catch (err) {
       setRoundActionError(err instanceof Error ? err.message : "Enter all board results first.");
     }
@@ -158,6 +173,7 @@ export default function SwissPairingsPanel() {
   const handleUndoLastRound = () => {
     if (committedHistory.length === 0) return;
     const prevRecord = committedHistory[committedHistory.length - 1];
+    skipClearResultsRef.current = true;
     setCommittedHistory((prev) => prev.slice(0, -1));
     setSessionPlayers(committedHistory.length === 1 ? null : prevRecord.playersBefore);
     setTargetRound(prevRecord.round);
@@ -777,10 +793,10 @@ export default function SwissPairingsPanel() {
                       padding: "6px 10px",
                       borderColor:
                         b.type === "pairing_bye"
-                          ? "rgba(52, 211, 153, 0.4)"
+                          ? "color-mix(in srgb, var(--good) 40%, transparent)"
                           : b.type === "withdraw"
-                            ? "rgba(248, 113, 113, 0.35)"
-                            : "rgba(229, 184, 105, 0.35)",
+                            ? "color-mix(in srgb, var(--bad) 35%, transparent)"
+                            : "color-mix(in srgb, var(--accent) 40%, transparent)",
                     }}
                   >
                     <strong>{b.player.name}</strong>

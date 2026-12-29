@@ -61,12 +61,9 @@ export default function UscfEstimatorPanel() {
   const [ratingFloorText, setRatingFloorText] = useState("0");
 
   const handleRoundsChange = (raw: string) => {
+    if (!raw.trim()) return;
     const parsed = Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed)) {
-      setRoundsCount(1);
-      setOpponentInputs((prev) => [prev[0] ?? ""]);
-      return;
-    }
+    if (!Number.isFinite(parsed)) return;
     const clamped = Math.max(1, Math.min(20, parsed));
     setRoundsCount(clamped);
     setOpponentInputs((prev) => {

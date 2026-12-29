@@ -87,7 +87,7 @@ export default function ExternalImportPanel({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleBuild = async (
@@ -116,6 +116,7 @@ export default function ExternalImportPanel({
 
     const limit = countOption === "all" ? null : Number(countOption);
 
+    const reqPlatform = platform;
     setLoading(true);
     try {
       const res = await apiFetch("/api/external-games/tree", {
@@ -141,7 +142,11 @@ export default function ExternalImportPanel({
       const data: TreeBuildResponse = await res.json();
       setResult(data);
 
-      if (downloadKind === "games" && data.games_pgn) {
+      if (downloadKind === "games") {
+        if (!data.games_pgn) {
+          setError("No game PGN was returned for download.");
+          return;
+        }
         const fname = data.games_filename || data.filename.replace(/\.pgn$/, "-all-games.pgn");
         triggerDownload(fname, data.games_pgn);
         setStatusNote(
@@ -157,18 +162,19 @@ export default function ExternalImportPanel({
           `Built combined opening tree (${data.nodes_count} moves from ${data.games_count} games) and downloaded ${data.filename}.`
         );
       } else if (data.repertoire) {
+        await onRepertoireImported?.(data.repertoire.repertoire_id);
         setStatusNote(
           `Imported "${data.repertoire.title}" (${data.repertoire.nodes_imported} nodes, ${data.repertoire.cards_created} drill cards from ${data.games_count} games).`
         );
-        await onRepertoireImported?.(data.repertoire.repertoire_id);
       } else {
         setStatusNote(
           data.nodes_count > 0
             ? `Fetched ${data.games_count} games (${data.nodes_count} unique opening tree moves).`
-            : `Fetched ${data.games_count} games across ${platform === "both" ? "Lichess & Chess.com" : platform}.`
+            : `Fetched ${data.games_count} games across ${reqPlatform === "both" ? "Lichess & Chess.com" : reqPlatform}.`
         );
       }
     } catch (err) {
+      setStatusNote(null);
       setError(err instanceof Error ? err.message : "Import error");
     } finally {
       setLoading(false);

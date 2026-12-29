@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
 const START_NORMALIZED_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
@@ -59,9 +59,19 @@ export default function RepertoireTreePanel({
   const [addingMove, setAddingMove] = useState(false);
 
   const [exporting, setExporting] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+  const activeRepIdRef = useRef(repertoireId);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeRepIdRef.current = repertoireId;
     setEditingNodeId(null);
     setAddingTarget(null);
     setNoteDraft("");
@@ -71,12 +81,14 @@ export default function RepertoireTreePanel({
   }, [repertoireId]);
 
   const handleExportPgn = async () => {
+    const reqRepId = repertoireId;
     setExporting(true);
     setFeedback(null);
     try {
-      const res = await apiFetch(`/api/repertoires/${repertoireId}/export`);
+      const res = await apiFetch(`/api/repertoires/${reqRepId}/export`);
       if (!res.ok) throw new Error("Failed to export PGN");
       const data: { filename: string; pgn: string } = await res.json();
+      if (!mountedRef.current || activeRepIdRef.current !== reqRepId) return;
       const blob = new Blob([data.pgn], { type: "application/x-chess-pgn;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -85,12 +97,16 @@ export default function RepertoireTreePanel({
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
-      setFeedback(`Exported ${data.filename}`);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setFeedback({ text: `Exported ${data.filename}`, isError: false });
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Export error");
+      if (mountedRef.current && activeRepIdRef.current === reqRepId) {
+        setFeedback({ text: err instanceof Error ? err.message : "Export error", isError: true });
+      }
     } finally {
-      setExporting(false);
+      if (mountedRef.current && activeRepIdRef.current === reqRepId) {
+        setExporting(false);
+      }
     }
   };
 
@@ -103,6 +119,7 @@ export default function RepertoireTreePanel({
 
   const handleSaveNote = async (e: FormEvent, nodeId: string) => {
     e.preventDefault();
+    const reqRepId = repertoireId;
     setSavingNote(true);
     setFeedback(null);
     try {
@@ -115,13 +132,18 @@ export default function RepertoireTreePanel({
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail ?? "Failed to update note");
       }
+      if (!mountedRef.current || activeRepIdRef.current !== reqRepId) return;
       setEditingNodeId(null);
-      setFeedback("Saved theory note.");
+      setFeedback({ text: "Saved theory note.", isError: false });
       await onTreeChanged?.();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Save error");
+      if (mountedRef.current && activeRepIdRef.current === reqRepId) {
+        setFeedback({ text: err instanceof Error ? err.message : "Save error", isError: true });
+      }
     } finally {
-      setSavingNote(false);
+      if (mountedRef.current && activeRepIdRef.current === reqRepId) {
+        setSavingNote(false);
+      }
     }
   };
 
@@ -136,10 +158,11 @@ export default function RepertoireTreePanel({
   const handleAddMove = async (e: FormEvent, parentFen: string) => {
     e.preventDefault();
     if (!newMoveInput.trim()) return;
+    const reqRepId = repertoireId;
     setAddingMove(true);
     setFeedback(null);
     try {
-      const res = await apiFetch(`/api/repertoires/${repertoireId}/nodes`, {
+      const res = await apiFetch(`/api/repertoires/${reqRepId}/nodes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -153,15 +176,20 @@ export default function RepertoireTreePanel({
         throw new Error(body.detail ?? "Failed to add move");
       }
       const created = await res.json();
+      if (!mountedRef.current || activeRepIdRef.current !== reqRepId) return;
       setAddingTarget(null);
       setNewMoveInput("");
       setNewMoveNote("");
-      setFeedback(`Added ${created.move_san}.`);
+      setFeedback({ text: `Added ${created.move_san}.`, isError: false });
       await onTreeChanged?.();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Add move error");
+      if (mountedRef.current && activeRepIdRef.current === reqRepId) {
+        setFeedback({ text: err instanceof Error ? err.message : "Add move error", isError: true });
+      }
     } finally {
-      setAddingMove(false);
+      if (mountedRef.current && activeRepIdRef.current === reqRepId) {
+        setAddingMove(false);
+      }
     }
   };
 
@@ -222,8 +250,16 @@ export default function RepertoireTreePanel({
       </div>
 
       {feedback && (
-        <div className="badge eco" style={{ width: "fit-content" }}>
-          {feedback}
+        <div
+          className={feedback.isError ? "badge" : "badge eco"}
+          style={{
+            width: "fit-content",
+            ...(feedback.isError
+              ? { color: "var(--bad)", borderColor: "var(--bad)" }
+              : {}),
+          }}
+        >
+          {feedback.text}
         </div>
       )}
 
@@ -290,7 +326,7 @@ export default function RepertoireTreePanel({
                   borderRadius: "var(--radius-sm)",
                   background: node.is_user_move ? "var(--bg-elevated)" : "var(--bg-inset)",
                   border: node.is_due
-                    ? "1px solid rgba(229, 184, 105, 0.45)"
+                    ? "1px solid color-mix(in srgb, var(--accent) 45%, transparent)"
                     : "1px solid var(--border)",
                   display: "grid",
                   gap: "6px",
@@ -338,12 +374,12 @@ export default function RepertoireTreePanel({
                     >
                       + Reply
                     </button>
-                    {node.is_due && (
+                    {node.is_due && onSelectDueNode && (
                       <button
                         type="button"
                         className="btn-ghost accent"
                         style={{ padding: "3px 8px", fontSize: "0.71rem" }}
-                        onClick={() => onSelectDueNode?.(node.node_id)}
+                        onClick={() => onSelectDueNode(node.node_id)}
                       >
                         Drill →
                       </button>
