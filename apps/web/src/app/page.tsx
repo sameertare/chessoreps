@@ -1206,10 +1206,25 @@ export default function HomePage() {
                   className="btn-ghost"
                   disabled={resettingDrills}
                   onClick={handleResetDrillStudio}
-                  style={{ padding: "5px 10px", fontSize: "0.76rem", color: "var(--bad)" }}
+                  style={{ padding: "5px 10px", fontSize: "0.76rem" }}
                   title="Reset all drill progress for this repertoire so every card is due again"
                 >
                   {resettingDrills ? "Resetting..." : "↺ Reset Drills"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={resettingDrills}
+                  onClick={() => {
+                    const ok = window.confirm(
+                      `Remove imported repertoire "${selectedRep.title}"? This permanently deletes its moves and drill cards.`
+                    );
+                    if (ok) void handleDeleteRepertoire(selectedRep.id, selectedRep.title);
+                  }}
+                  style={{ padding: "5px 10px", fontSize: "0.76rem", color: "var(--bad)" }}
+                  title="Delete this imported PGN repertoire and its drill cards"
+                >
+                  🗑 Remove PGN
                 </button>
               </div>
             </div>
