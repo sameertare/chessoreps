@@ -189,7 +189,7 @@ export default function CoachingPanel({
                 padding: "9px 11px",
                 borderRadius: "var(--radius-sm)",
                 background: "var(--accent-soft)",
-                border: "1px solid rgba(229, 184, 105, 0.3)",
+                border: "1px solid var(--border-strong)",
                 color: "var(--text-soft)",
                 fontSize: "0.82rem",
                 lineHeight: 1.5,

@@ -268,7 +268,8 @@ export default function HomePage() {
       await fetchRepertoires();
       setRepRefreshKey((k) => k + 1);
       setSelectedRepId(result.repertoire_id);
-      await fetchDueCards(result.repertoire_id);
+      setViewTab("drill");
+      await fetchDueCards(result.repertoire_id, drillMode);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Import error");
     } finally {
@@ -291,6 +292,7 @@ export default function HomePage() {
   };
 
   const handleReview = async (nodeId: string, rating: 1 | 2 | 3 | 4) => {
+    if (submittingReview) return;
     setSubmittingReview(true);
     try {
       const res = await apiFetch("/api/drills/review", {
@@ -303,6 +305,17 @@ export default function HomePage() {
       const reviewedCard = dueCards[0];
       setDueCards((prev) => {
         const remaining = prev.slice(1);
+        // Re-queue missed ("Again") cards shortly later in this session so they get re-drilled
+        if (rating === 1 && reviewedCard) {
+          const insertAt = Math.min(2, remaining.length);
+          const requeued = [
+            ...remaining.slice(0, insertAt),
+            reviewedCard,
+            ...remaining.slice(insertAt),
+          ];
+          setLineReplyNote(`Missed ${reviewedCard.move_san} — re-queued for another attempt`);
+          return requeued;
+        }
         if (drillMode === "line" && reviewedCard?.opponent_replies?.length) {
           for (const reply of reviewedCard.opponent_replies) {
             const nextIdx = remaining.findIndex((c) =>

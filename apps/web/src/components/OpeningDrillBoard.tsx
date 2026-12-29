@@ -141,11 +141,16 @@ export default function OpeningDrillBoard({
             card.move_uci.length > 4 && `${orig}${dest}` === card.move_uci.slice(0, 4)
               ? card.move_uci[4]
               : "q";
-          const moveObj = activeChess.move({
-            from: orig as Square,
-            to: dest as Square,
-            promotion: expectedPromo,
-          });
+          let moveObj;
+          try {
+            moveObj = activeChess.move({
+              from: orig as Square,
+              to: dest as Square,
+              promotion: expectedPromo,
+            });
+          } catch {
+            return;
+          }
           if (!moveObj) return;
 
           const playedUci = `${moveObj.from}${moveObj.to}${moveObj.promotion ?? ""}`;
@@ -263,11 +268,16 @@ export default function OpeningDrillBoard({
     const chess = new Chess(initialFen);
     const [expectedOrig, expectedDest] = uciToKeys(card.move_uci);
     const promo = card.move_uci.length > 4 ? card.move_uci[4] : undefined;
-    const moveObj = chess.move({
-      from: expectedOrig as Square,
-      to: expectedDest as Square,
-      promotion: promo,
-    });
+    let moveObj;
+    try {
+      moveObj = chess.move({
+        from: expectedOrig as Square,
+        to: expectedDest as Square,
+        promotion: promo,
+      });
+    } catch {
+      return;
+    }
     if (!moveObj) return;
 
     setPreviewIdx(null);
