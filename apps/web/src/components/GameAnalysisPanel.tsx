@@ -143,7 +143,9 @@ export default function GameAnalysisPanel({
   const [depth, setDepth] = useState<number>(10);
   const [orientation, setOrientation] = useState<"white" | "black">(selectedRepSide);
   const [showPgnEditor, setShowPgnEditor] = useState<boolean>(true);
-  const [reportTab, setReportTab] = useState<"overview" | "phases" | "training" | "board">("overview");
+  const [reportTab, setReportTab] = useState<"guided" | "overview" | "phases" | "training" | "board">("guided");
+  const [guidedNotes, setGuidedNotes] = useState<Record<string, string>>({});
+  const [guidedRevealed, setGuidedRevealed] = useState<Record<string, boolean>>({});
 
   const [analyzing, setAnalyzing] = useState(false);
   const [progress, setProgress] = useState<{
@@ -1242,6 +1244,21 @@ export default function GameAnalysisPanel({
             <button
               type="button"
               role="tab"
+              aria-selected={reportTab === "guided"}
+              className={`report-tab ${reportTab === "guided" ? "active" : ""}`}
+              onClick={() => setReportTab("guided")}
+            >
+              <span>💡</span>
+              <span>Guided Review</span>
+              {studyReport.trainingOpportunities.length > 0 && (
+                <span className="badge eco mono" style={{ fontSize: "0.68rem" }}>
+                  {Math.min(3, studyReport.trainingOpportunities.length)}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={reportTab === "overview"}
               className={`report-tab ${reportTab === "overview" ? "active" : ""}`}
               onClick={() => setReportTab("overview")}
@@ -1293,6 +1310,176 @@ export default function GameAnalysisPanel({
               <span>Board Inspector</span>
             </button>
           </div>
+
+          {reportTab === "guided" && (
+            <div style={{ display: "grid", gap: "14px" }}>
+              <div
+                className="engine-subcard"
+                style={{
+                  gap: "6px",
+                  borderLeft: "3px solid var(--accent)",
+                  background: "var(--bg-inset)",
+                }}
+              >
+                <strong style={{ fontSize: "0.94rem" }}>
+                  Thought-First Guided Review (Top Critical Moments)
+                </strong>
+                <span style={{ fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                  Pause before checking Stockfish 19: jot down what you were thinking or which candidate move you&apos;d pick, then reveal the engine line to compare your reasoning.
+                </span>
+              </div>
+
+              {studyReport.trainingOpportunities.length === 0 ? (
+                <div className="engine-subcard" style={{ gap: "6px" }}>
+                  <strong style={{ fontSize: "0.88rem", color: "var(--good)" }}>
+                    Clean game(s) — no major critical errors found!
+                  </strong>
+                  <span style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+                    Switch to Overview, Phases &amp; Patterns, or Board Inspector to review full move details.
+                  </span>
+                </div>
+              ) : (
+                studyReport.trainingOpportunities
+                  .filter((o) => o.moment !== null)
+                  .slice(0, 3)
+                  .map((opp, idx, arr) => {
+                  const m = opp.moment!;
+                  const cardKey = `${m.gameIndex}-${m.ply}`;
+                  const revealed = Boolean(guidedRevealed[cardKey]);
+                  const mvLabel = `${m.color === "w" ? `${m.moveNum}.` : `${m.moveNum}...`}${m.san}`;
+                  return (
+                    <div
+                      key={`guided-${cardKey}`}
+                      className="engine-subcard"
+                      style={{
+                        gap: "12px",
+                        padding: "16px",
+                        border: revealed ? "1px solid var(--border-strong)" : "1px solid var(--border)",
+                      }}
+                    >
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+                          <span className="badge eco mono" style={{ fontSize: "0.7rem" }}>
+                            Moment {idx + 1} / {arr.length}
+                          </span>
+                          <strong style={{ fontSize: "0.92rem" }}>
+                            G{m.gameIndex + 1} · {m.gameTitle}
+                          </strong>
+                          <span className="badge mono" style={{ fontSize: "0.7rem" }}>
+                            Move {m.moveNum} ({m.color === "w" ? "White" : "Black"}) · {m.phase}
+                          </span>
+                        </div>
+                        <span className="badge mono" style={{ fontSize: "0.7rem" }}>
+                          {opp.category}
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
+                        {revealed
+                          ? `You played ${mvLabel} (${m.classification}, -${m.winLoss.toFixed(1)}% win). Best move: ${m.bestMoveSan ?? "?"}.`
+                          : `Before revealing Stockfish 19: what was your plan on move ${m.moveNum} (${m.color === "w" ? "White" : "Black"} to move), and what candidate move looks strongest?`}
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        className="textarea-input"
+                        value={guidedNotes[cardKey] ?? ""}
+                        onChange={(e) =>
+                          setGuidedNotes((prev) => ({ ...prev, [cardKey]: e.target.value }))
+                        }
+                        placeholder="Example: I wanted to trade knights and keep control of the center, or maybe play a forcing check first..."
+                        style={{ fontSize: "0.82rem" }}
+                      />
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                        <button
+                          type="button"
+                          className={revealed ? "btn-ghost" : "btn-primary"}
+                          style={{ padding: "6px 14px", fontSize: "0.8rem" }}
+                          onClick={() =>
+                            setGuidedRevealed((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }))
+                          }
+                        >
+                          {revealed ? "Hide Engine Eval" : "Reveal Stockfish 19 Eval"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                          onClick={() => {
+                            setActiveGameIdx(m.gameIndex);
+                            setSelectedIdx(m.ply - 1);
+                            setPvStepIdx(null);
+                            setReportTab("board");
+                          }}
+                        >
+                          Inspect on Board
+                        </button>
+                        {onSparPosition && (
+                          <button
+                            type="button"
+                            className="btn-ghost accent"
+                            style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                            onClick={() =>
+                              onSparPosition({
+                                id: Date.now(),
+                                fen: m.fenBefore,
+                                orientation: m.color === "w" ? "white" : "black",
+                                title: `G${m.gameIndex + 1} Move ${m.moveNum} — ${opp.category}`,
+                                detail: `Find a stronger move than ${mvLabel}.`,
+                              })
+                            }
+                          >
+                            Spar vs Maia-2
+                          </button>
+                        )}
+                      </div>
+
+                      {revealed && (
+                        <div
+                          style={{
+                            padding: "12px",
+                            borderRadius: "var(--radius-sm)",
+                            background: "var(--bg)",
+                            border: "1px solid var(--border)",
+                            display: "grid",
+                            gap: "6px",
+                            fontSize: "0.82rem",
+                          }}
+                        >
+                          <div>
+                            <strong style={{ color: "var(--bad)" }}>Played:</strong>{" "}
+                            <span className="mono">{mvLabel}</span>{" "}
+                            <span style={{ color: "var(--muted)" }}>
+                              (-{m.winLoss.toFixed(1)}% win · {Math.round(m.cpLoss)} cp loss)
+                            </span>
+                          </div>
+                          <div>
+                            <strong style={{ color: "var(--good)" }}>Stockfish 19 Best:</strong>{" "}
+                            <span className="mono" style={{ fontWeight: 700 }}>
+                              {m.bestMoveSan ?? m.bestMoveUci ?? "?"}
+                            </span>
+                            {m.bestPvSan.length > 0 && (
+                              <span className="mono" style={{ color: "var(--muted)", marginLeft: "8px", fontSize: "0.76rem" }}>
+                                PV: {m.bestPvSan.join(" ")}
+                              </span>
+                            )}
+                          </div>
+                          {opp.howToFix.length > 0 && (
+                            <ul style={{ margin: "2px 0 0", paddingLeft: "18px", color: "var(--text-soft)", fontSize: "0.78rem", display: "grid", gap: "3px" }}>
+                              {opp.howToFix.map((tip, i) => (
+                                <li key={i}>{tip}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
 
           {reportTab === "overview" && (
             <div style={{ display: "grid", gap: "18px" }}>

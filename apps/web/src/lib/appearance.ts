@@ -1,4 +1,5 @@
 export type ThemeId =
+  | "indigo"
   | "gold"
   | "lichess"
   | "midnight"
@@ -29,6 +30,17 @@ export interface LayoutPreset {
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
+  {
+    id: "indigo",
+    name: "Coach Indigo",
+    subtitle: "Dark · Clean Coaching",
+    mode: "dark",
+    bg: "#090b12",
+    card: "#111524",
+    accent: "#6366f1",
+    boardLight: "#e8ebf2",
+    boardDark: "#636c8c",
+  },
   {
     id: "gold",
     name: "Tournament Gold",
