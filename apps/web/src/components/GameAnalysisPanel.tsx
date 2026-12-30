@@ -40,6 +40,11 @@ import {
 } from "@/lib/gameAnalysis";
 import type { RepertoireTreeNode } from "@/components/RepertoireTreePanel";
 import type { CustomSparPosition } from "@/components/MaiaSparBoard";
+import MiniBoard from "@/components/MiniBoard";
+import {
+  classifyThinkingError,
+  recordThinkingError,
+} from "@/lib/thinkingPatterns";
 
 interface GameAnalysisPanelProps {
   selectedRepId: string | null;
@@ -161,12 +166,21 @@ export default function GameAnalysisPanel({
   >({});
   const [guidedLoading, setGuidedLoading] = useState<Record<string, boolean>>({});
   const [guidedError, setGuidedError] = useState<Record<string, string>>({});
+  const [guidedFollowUp, setGuidedFollowUp] = useState<Record<string, string>>({});
+  const [guidedChatHistory, setGuidedChatHistory] = useState<
+    Record<string, Array<{ role: "user" | "coach"; text: string; source?: string }>>
+  >({});
 
   const askGuidedCoach = useCallback(
-    async (cardKey: string, m: PhaseMoment) => {
+    async (cardKey: string, m: PhaseMoment, followUpQuestion?: string) => {
+      const fq = followUpQuestion?.trim() || "";
       setGuidedLoading((prev) => ({ ...prev, [cardKey]: true }));
       setGuidedError((prev) => ({ ...prev, [cardKey]: "" }));
       try {
+        const priorTurns = (guidedChatHistory[cardKey] ?? []).map((t) => ({
+          role: t.role,
+          text: t.text,
+        }));
         const res = await apiFetch("/api/coaching/guided-review", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -182,6 +196,8 @@ export default function GameAnalysisPanel({
             phase: m.phase,
             user_thought: guidedNotes[cardKey] ?? "",
             provider: coachProvider,
+            follow_up_question: fq || null,
+            chat_history: priorTurns,
           }),
         });
         if (!res.ok) {
@@ -189,7 +205,20 @@ export default function GameAnalysisPanel({
         }
         const data = await res.json();
         if (data?.feedback) {
-          setGuidedFeedback((prev) => ({ ...prev, [cardKey]: data.feedback }));
+          if (fq) {
+            const replyText = `${data.feedback.acknowledgement} ${data.feedback.what_went_wrong} ${data.feedback.thinking_fix}`;
+            setGuidedChatHistory((prev) => ({
+              ...prev,
+              [cardKey]: [
+                ...(prev[cardKey] ?? []),
+                { role: "user", text: fq },
+                { role: "coach", text: replyText, source: data.feedback.source },
+              ],
+            }));
+            setGuidedFollowUp((prev) => ({ ...prev, [cardKey]: "" }));
+          } else {
+            setGuidedFeedback((prev) => ({ ...prev, [cardKey]: data.feedback }));
+          }
         }
       } catch (err) {
         setGuidedError((prev) => ({
@@ -200,7 +229,7 @@ export default function GameAnalysisPanel({
         setGuidedLoading((prev) => ({ ...prev, [cardKey]: false }));
       }
     },
-    [guidedNotes]
+    [guidedNotes, guidedChatHistory, coachProvider]
   );
 
   const [analyzing, setAnalyzing] = useState(false);
@@ -1419,6 +1448,8 @@ export default function GameAnalysisPanel({
                   const cardKey = `${m.gameIndex}-${m.ply}`;
                   const revealed = Boolean(guidedRevealed[cardKey]);
                   const mvLabel = `${m.color === "w" ? `${m.moveNum}.` : `${m.moveNum}...`}${m.san}`;
+                  const errorTag = classifyThinkingError(opp.category, m.phase);
+                  const followUps = guidedChatHistory[cardKey] ?? [];
                   return (
                     <div
                       key={`guided-${cardKey}`}
@@ -1441,91 +1472,125 @@ export default function GameAnalysisPanel({
                             Move {m.moveNum} ({m.color === "w" ? "White" : "Black"}) · {m.phase}
                           </span>
                         </div>
-                        <span className="badge mono" style={{ fontSize: "0.7rem" }}>
-                          {opp.category}
-                        </span>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          <span className="badge mono" style={{ fontSize: "0.68rem", color: "var(--accent)" }}>
+                            {errorTag}
+                          </span>
+                          <span className="badge mono" style={{ fontSize: "0.7rem" }}>
+                            {opp.category}
+                          </span>
+                        </div>
                       </div>
 
-                      <div style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
-                        {revealed
-                          ? `You played ${mvLabel} (${m.classification}, -${m.winLoss.toFixed(1)}% win). Best move: ${m.bestMoveSan ?? "?"}.`
-                          : `Before revealing Stockfish 19: what was your plan on move ${m.moveNum} (${m.color === "w" ? "White" : "Black"} to move), and what candidate move looks strongest?`}
-                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "16px",
+                          alignItems: "flex-start",
+                        }}
+                      >
+                        <MiniBoard
+                          fen={m.fenBefore}
+                          orientation={m.color === "w" ? "white" : "black"}
+                          bestMoveUci={m.bestMoveUci}
+                          showSolutionArrows={revealed}
+                          size={220}
+                        />
 
-                      <textarea
-                        rows={2}
-                        className="textarea-input"
-                        value={guidedNotes[cardKey] ?? ""}
-                        onChange={(e) =>
-                          setGuidedNotes((prev) => ({ ...prev, [cardKey]: e.target.value }))
-                        }
-                        placeholder="Example: I wanted to trade knights and keep control of the center, or maybe play a forcing check first..."
-                        style={{ fontSize: "0.82rem" }}
-                      />
+                        <div style={{ flex: "1 1 280px", display: "grid", gap: "10px" }}>
+                          <div style={{ fontSize: "0.84rem", color: "var(--text-soft)", lineHeight: 1.5 }}>
+                            {revealed
+                              ? `You played ${mvLabel} (${m.classification}, -${m.winLoss.toFixed(1)}% win). Best move: ${m.bestMoveSan ?? "?"}.`
+                              : `Before revealing Stockfish 19: what was your plan on move ${m.moveNum} (${m.color === "w" ? "White" : "Black"} to move), and what candidate move looks strongest?`}
+                          </div>
 
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-                        <button
-                          type="button"
-                          className={revealed ? "btn-ghost" : "btn-primary"}
-                          style={{ padding: "6px 14px", fontSize: "0.8rem" }}
-                          disabled={Boolean(guidedLoading[cardKey])}
-                          onClick={() => {
-                            if (!revealed) {
-                              setGuidedRevealed((prev) => ({ ...prev, [cardKey]: true }));
-                              void askGuidedCoach(cardKey, m);
-                            } else {
-                              setGuidedRevealed((prev) => ({ ...prev, [cardKey]: false }));
+                          <textarea
+                            rows={3}
+                            className="textarea-input"
+                            value={guidedNotes[cardKey] ?? ""}
+                            onChange={(e) =>
+                              setGuidedNotes((prev) => ({ ...prev, [cardKey]: e.target.value }))
                             }
-                          }}
-                        >
-                          {guidedLoading[cardKey]
-                            ? "Asking Coach..."
-                            : revealed
-                              ? "Hide Engine Eval"
-                              : "Reveal & Ask Coach"}
-                        </button>
-                        {revealed && (
-                          <button
-                            type="button"
-                            className="btn-ghost accent"
-                            style={{ padding: "6px 12px", fontSize: "0.8rem" }}
-                            disabled={Boolean(guidedLoading[cardKey])}
-                            onClick={() => void askGuidedCoach(cardKey, m)}
-                          >
-                            Re-ask Coach
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          style={{ padding: "6px 12px", fontSize: "0.8rem" }}
-                          onClick={() => {
-                            setActiveGameIdx(m.gameIndex);
-                            setSelectedIdx(m.ply - 1);
-                            setPvStepIdx(null);
-                            setReportTab("board");
-                          }}
-                        >
-                          Inspect on Board
-                        </button>
-                        {onSparPosition && (
-                          <button
-                            type="button"
-                            className="btn-ghost accent"
-                            style={{ padding: "6px 12px", fontSize: "0.8rem" }}
-                            onClick={() =>
-                              onSparPosition({
-                                id: Date.now(),
-                                fen: m.fenBefore,
-                                orientation: m.color === "w" ? "white" : "black",
-                                title: `G${m.gameIndex + 1} Move ${m.moveNum} — ${opp.category}`,
-                                detail: `Find a stronger move than ${mvLabel}.`,
-                              })
-                            }
-                          >
-                            Spar vs Maia-2
-                          </button>
-                        )}
+                            placeholder="Example: I wanted to trade knights and keep control of the center, or maybe play a forcing check first..."
+                            style={{ fontSize: "0.82rem" }}
+                          />
+
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                            <button
+                              type="button"
+                              className={revealed ? "btn-ghost" : "btn-primary"}
+                              style={{ padding: "6px 14px", fontSize: "0.8rem" }}
+                              disabled={Boolean(guidedLoading[cardKey])}
+                              onClick={() => {
+                                if (!revealed) {
+                                  setGuidedRevealed((prev) => ({ ...prev, [cardKey]: true }));
+                                  recordThinkingError({
+                                    key: `${m.gameIndex}-${m.ply}`,
+                                    tag: errorTag,
+                                    phase: m.phase,
+                                    moveLabel: mvLabel,
+                                  });
+                                  void askGuidedCoach(cardKey, m);
+                                } else {
+                                  setGuidedRevealed((prev) => ({ ...prev, [cardKey]: false }));
+                                }
+                              }}
+                            >
+                              {guidedLoading[cardKey]
+                                ? "Asking Coach..."
+                                : revealed
+                                  ? "Hide Engine Eval"
+                                  : "Reveal & Ask Coach"}
+                            </button>
+                            {selectedRepId && m.movesUciPrefix.length > 0 && (
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                style={{ padding: "6px 12px", fontSize: "0.8rem", color: "var(--good)" }}
+                                disabled={savingToRep}
+                                onClick={() => {
+                                  const note = `[${errorTag}] ${guidedNotes[cardKey]?.trim() || opp.actionHint}`;
+                                  void handleSaveMomentToRepertoire(m.movesUciPrefix, note);
+                                }}
+                                title="Save this critical mistake directly into your active repertoire as a drill flashcard"
+                              >
+                                + Add to Drills
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                              onClick={() => {
+                                setActiveGameIdx(m.gameIndex);
+                                setSelectedIdx(m.ply - 1);
+                                setPvStepIdx(null);
+                                setReportTab("board");
+                              }}
+                            >
+                              Inspect on Board
+                            </button>
+                            {onSparPosition && (
+                              <button
+                                type="button"
+                                className="btn-ghost accent"
+                                style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                                onClick={() =>
+                                  onSparPosition({
+                                    id: Date.now(),
+                                    fen: m.fenBefore,
+                                    orientation: m.color === "w" ? "white" : "black",
+                                    title: `G${m.gameIndex + 1} Move ${m.moveNum} — ${opp.category}`,
+                                    detail: `Find a stronger move than ${mvLabel}.`,
+                                  })
+                                }
+                              >
+                                Spar vs Maia-2
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
 
                       {revealed && (
@@ -1603,6 +1668,56 @@ export default function GameAnalysisPanel({
                               <div style={{ color: "var(--muted)", fontSize: "0.76rem" }}>
                                 <strong>Next Drill:</strong> {guidedFeedback[cardKey].takeaway_drill}
                               </div>
+
+                              {/* Multi-turn follow-up chat */}
+                              {followUps.length > 0 && (
+                                <div style={{ display: "grid", gap: "5px", marginTop: "6px", paddingTop: "6px", borderTop: "1px solid var(--border)" }}>
+                                  {followUps.map((msg, mi) => (
+                                    <div
+                                      key={mi}
+                                      style={{
+                                        padding: "6px 9px",
+                                        borderRadius: "6px",
+                                        background: msg.role === "user" ? "var(--bg)" : "var(--bg-elevated)",
+                                        fontSize: "0.76rem",
+                                      }}
+                                    >
+                                      <strong style={{ color: msg.role === "user" ? "var(--text)" : "var(--accent)" }}>
+                                        {msg.role === "user" ? "You: " : "Coach: "}
+                                      </strong>
+                                      {msg.text}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              <form
+                                style={{ display: "flex", gap: "6px", marginTop: "4px" }}
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const q = (guidedFollowUp[cardKey] ?? "").trim();
+                                  if (!q || guidedLoading[cardKey]) return;
+                                  void askGuidedCoach(cardKey, m, q);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  className="text-input"
+                                  value={guidedFollowUp[cardKey] ?? ""}
+                                  onChange={(e) =>
+                                    setGuidedFollowUp((prev) => ({ ...prev, [cardKey]: e.target.value }))
+                                  }
+                                  placeholder="Ask a follow-up (e.g. Why not trade pieces first?)"
+                                  style={{ flex: 1, padding: "5px 9px", fontSize: "0.76rem" }}
+                                />
+                                <button
+                                  type="submit"
+                                  className="btn-ghost accent"
+                                  disabled={Boolean(guidedLoading[cardKey]) || !(guidedFollowUp[cardKey] ?? "").trim()}
+                                  style={{ padding: "5px 10px", fontSize: "0.74rem" }}
+                                >
+                                  Ask
+                                </button>
+                              </form>
                             </div>
                           )}
                         </div>
@@ -2907,10 +3022,37 @@ export default function GameAnalysisPanel({
                 {executiveSummary.headline}
               </div>
             </div>
-            <span className="badge eco mono" style={{ fontSize: "0.7rem" }}>
-              {studyReport.totalGames} {studyReport.totalGames === 1 ? "Game" : "Games"} ·{" "}
-              {executiveSummary.resources.length} Resources
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span className="badge eco mono" style={{ fontSize: "0.7rem" }}>
+                {studyReport.totalGames} {studyReport.totalGames === 1 ? "Game" : "Games"} ·{" "}
+                {executiveSummary.resources.length} Resources
+              </span>
+              {markdownReport && (
+                <button
+                  type="button"
+                  className="btn-ghost accent"
+                  style={{ padding: "4px 9px", fontSize: "0.74rem" }}
+                  onClick={() => {
+                    const blob = new Blob([markdownReport.markdown], {
+                      type: "text/markdown;charset=utf-8",
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = markdownReport.filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    setMarkdownCopiedNote(`Saved ${markdownReport.filename}`);
+                    setTimeout(() => setMarkdownCopiedNote(null), 3000);
+                  }}
+                  title="Download all game analysis findings as a Markdown (.md) file"
+                >
+                  ⬇ Export .md
+                </button>
+              )}
+            </div>
           </div>
 
           <div

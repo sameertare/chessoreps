@@ -11,6 +11,7 @@ import {
   parseTournamentTable,
   sortStandings,
 } from "@/lib/swissPairing";
+import { buildQuadGroups, computeQuadStandings } from "@/lib/quadsPairing";
 
 interface CommittedRoundRecord {
   round: number;
@@ -48,8 +49,13 @@ const SAMPLE_TOURNAMENT_TABLE = [
 export default function SwissPairingsPanel() {
   const [rawTable, setRawTable] = useState<string>("");
   const [targetRound, setTargetRound] = useState<number>(1);
+  const [tournamentMode, setTournamentMode] = useState<"swiss" | "quads">("swiss");
+  const [quadResults, setQuadResults] = useState<Record<string, BoardResult>>({});
+  const [rosterUploadNote, setRosterUploadNote] = useState<string | null>(null);
   const [accelerated, setAccelerated] = useState<boolean>(false);
   const [acceleratedRounds, setAcceleratedRounds] = useState<number>(2);
+  const [acceleratedBonus, setAcceleratedBonus] = useState<1 | 0.5>(1);
+  const [acceleratedMethod, setAcceleratedMethod] = useState<"fixed" | "baku">("fixed");
   const [oddByePoints, setOddByePoints] = useState<1 | 0.5>(1);
   const [forbidRepeatOpponents, setForbidRepeatOpponents] = useState<boolean>(true);
   const [byeOverrides, setByeOverrides] = useState<Record<string, ByeType>>({});
@@ -73,7 +79,7 @@ export default function SwissPairingsPanel() {
       return;
     }
     setBoardResults({});
-  }, [targetRound, accelerated, acceleratedRounds, oddByePoints, forbidRepeatOpponents, rawTable]);
+  }, [targetRound, accelerated, acceleratedRounds, acceleratedBonus, acceleratedMethod, oddByePoints, forbidRepeatOpponents, rawTable]);
 
   const parsed = useMemo(
     () => parseTournamentTable(rawTable, targetRound),
@@ -104,10 +110,12 @@ export default function SwissPairingsPanel() {
       generateSwissPairings(effectivePlayers, targetRound, {
         accelerated,
         acceleratedRounds,
+        acceleratedBonus,
+        acceleratedMethod,
         forbidRepeatOpponents,
         oddByePoints,
       }),
-    [effectivePlayers, targetRound, accelerated, acceleratedRounds, forbidRepeatOpponents, oddByePoints]
+    [effectivePlayers, targetRound, accelerated, acceleratedRounds, acceleratedBonus, acceleratedMethod, forbidRepeatOpponents, oddByePoints]
   );
 
   const handleLoadSample = () => {
@@ -183,6 +191,19 @@ export default function SwissPairingsPanel() {
   };
 
   const standings = useMemo(() => sortStandings(effectivePlayers), [effectivePlayers]);
+  const quadGroups = useMemo(() => buildQuadGroups(basePlayers), [basePlayers]);
+
+  const handleRosterFileUpload = async (file: File) => {
+    try {
+      const txt = await file.text();
+      handlePasteTableChange(txt);
+      setRosterUploadNote(`Loaded ${file.name}`);
+      if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
+      noteTimerRef.current = setTimeout(() => setRosterUploadNote(null), 3500);
+    } catch {
+      setRoundActionError("Could not read uploaded roster file.");
+    }
+  };
 
   const getPlayerByeStatus = (player: SwissPlayer): ByeType => {
     return player.byeRequests[targetRound] ?? "none";
@@ -273,19 +294,49 @@ export default function SwissPairingsPanel() {
           }}
         >
           <div>
-            <strong style={{ fontSize: "1rem" }}>Swiss Tournament Pairings</strong>
+            <strong style={{ fontSize: "1rem" }}>
+              {tournamentMode === "quads" ? "Quads Round-Robin Pairings" : "Swiss Tournament Pairings"}
+            </strong>
             <div style={{ fontSize: "0.78rem", color: "var(--muted)", marginTop: "2px" }}>
-              Paste a player standings/crosstable copied from any tournament site, configure round bye requests, and generate Standard or Accelerated Dutch pairings.
+              Paste a roster or upload an NWChess <code>RosterTable.csv</code> export to run {tournamentMode === "quads" ? "rating-sorted round-robin quads of 4" : "Standard or Accelerated Dutch Swiss pairings"}.
             </div>
           </div>
-          <span className={`badge ${result.acceleratedApplied ? "eco" : "due"} mono`} style={{ fontSize: "0.72rem" }}>
-            {result.acceleratedApplied
-              ? `Accelerated R${targetRound} (+1.0 Top ${result.acceleratedCutoffCount})`
-              : `Standard Swiss R${targetRound}`}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <div className="segmented-control" style={{ width: "auto" }}>
+              <button
+                type="button"
+                className={`segmented-btn ${tournamentMode === "swiss" ? "active" : ""}`}
+                onClick={() => setTournamentMode("swiss")}
+                style={{ padding: "4px 10px", fontSize: "0.76rem" }}
+              >
+                Swiss
+              </button>
+              <button
+                type="button"
+                className={`segmented-btn ${tournamentMode === "quads" ? "active" : ""}`}
+                onClick={() => setTournamentMode("quads")}
+                style={{ padding: "4px 10px", fontSize: "0.76rem" }}
+              >
+                Quads
+              </button>
+            </div>
+            {tournamentMode === "swiss" ? (
+              <span className={`badge ${result.acceleratedApplied ? "eco" : "due"} mono`} style={{ fontSize: "0.72rem" }}>
+                {result.acceleratedApplied
+                  ? `Accelerated R${targetRound} (+${result.acceleratedBonus.toFixed(1)} Top ${result.acceleratedCutoffCount})`
+                  : `Standard Swiss R${targetRound}`}
+              </span>
+            ) : (
+              <span className="badge eco mono" style={{ fontSize: "0.72rem" }}>
+                {quadGroups.length} {quadGroups.length === 1 ? "Quad" : "Quads"}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Settings Bar */}
+        {/* Settings Bar (Swiss only) */}
+        {tournamentMode === "swiss" && (
+        <>
         <div
           style={{
             display: "grid",
@@ -327,19 +378,44 @@ export default function SwissPairingsPanel() {
           </div>
 
           {accelerated && (
-            <label className="field-label">
-              <span>Accelerated Rounds (1..N)</span>
-              <select
-                className="select-input"
-                value={acceleratedRounds}
-                onChange={(e) => setAcceleratedRounds(Number(e.target.value))}
-              >
-                <option value={1}>Round 1 only</option>
-                <option value={2}>Rounds 1–2 (FIDE Baku)</option>
-                <option value={3}>Rounds 1–3</option>
-                <option value={4}>Rounds 1–4</option>
-              </select>
-            </label>
+            <>
+              <label className="field-label">
+                <span>Acceleration Rule</span>
+                <select
+                  className="select-input"
+                  value={acceleratedMethod === "baku" ? "baku" : `fixed-${acceleratedRounds}`}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "baku") {
+                      setAcceleratedMethod("baku");
+                    } else {
+                      setAcceleratedMethod("fixed");
+                      setAcceleratedRounds(Number(val.replace("fixed-", "")) || 2);
+                    }
+                  }}
+                >
+                  <option value="fixed-1">Round 1 only</option>
+                  <option value="fixed-2">Rounds 1–2 (Standard / USCF)</option>
+                  <option value="fixed-3">Rounds 1–3</option>
+                  <option value="fixed-4">Rounds 1–4</option>
+                  <option value="baku">FIDE Baku (R1–3 +1.0, R4–5 +0.5)</option>
+                </select>
+              </label>
+
+              {acceleratedMethod === "fixed" && (
+                <label className="field-label">
+                  <span>Virtual Bonus</span>
+                  <select
+                    className="select-input"
+                    value={acceleratedBonus}
+                    onChange={(e) => setAcceleratedBonus(Number(e.target.value) === 0.5 ? 0.5 : 1)}
+                  >
+                    <option value={1}>+1.0 pt (Full-point)</option>
+                    <option value={0.5}>+0.5 pt (Half-point)</option>
+                  </select>
+                </label>
+              )}
+            </>
           )}
 
           <label className="field-label">
@@ -355,28 +431,50 @@ export default function SwissPairingsPanel() {
           </label>
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center", justifyContent: "space-between" }}>
-          <label
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "8px",
-              fontSize: "0.82rem",
-              color: "var(--text-soft)",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={forbidRepeatOpponents}
-              onChange={(e) => setForbidRepeatOpponents(e.target.checked)}
-            />
-            Forbid repeat opponents across rounds
-          </label>
+        </>
+        )}
 
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button type="button" className="btn-ghost accent" onClick={handleLoadSample}>
-              Upload Roster
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center", justifyContent: "space-between" }}>
+          {tournamentMode === "swiss" ? (
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "0.82rem",
+                color: "var(--text-soft)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={forbidRepeatOpponents}
+                onChange={(e) => setForbidRepeatOpponents(e.target.checked)}
+              />
+              Forbid repeat opponents across rounds
+            </label>
+          ) : (
+            <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+              Sorted by rating into round-robin groups of 4 (remainder 3 = trio; 1–2 = absorbed into last group).
+            </span>
+          )}
+
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            <label className="btn-ghost accent" style={{ cursor: "pointer" }} title="Upload NWChess RosterTable.csv or any CSV/TSV roster file">
+              <span>Upload CSV / Roster</span>
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt,text/csv,text/plain"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void handleRosterFileUpload(f);
+                }}
+              />
+            </label>
+            <button type="button" className="btn-ghost" onClick={handleLoadSample}>
+              Load Example
             </button>
             <button
               type="button"
@@ -387,12 +485,19 @@ export default function SwissPairingsPanel() {
                 setSessionPlayers(null);
                 setCommittedHistory([]);
                 setBoardResults({});
+                setQuadResults({});
                 setByeOverrides({});
                 setRoundActionError(null);
+                setRosterUploadNote(null);
               }}
             >
               Clear
             </button>
+            {rosterUploadNote && (
+              <span className="badge due mono" style={{ fontSize: "0.7rem" }}>
+                {rosterUploadNote}
+              </span>
+            )}
           </div>
         </div>
 
@@ -439,8 +544,8 @@ export default function SwissPairingsPanel() {
         ))}
       </div>
 
-      {/* Parsed Roster + Interactive Round Bye Overrides */}
-      {effectivePlayers.length > 0 && (
+      {/* Parsed Roster + Interactive Round Bye Overrides (Swiss only) */}
+      {tournamentMode === "swiss" && effectivePlayers.length > 0 && (
         <div className="surface-card" style={{ display: "grid", gap: "10px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <strong style={{ fontSize: "0.92rem" }}>
@@ -527,8 +632,8 @@ export default function SwissPairingsPanel() {
         </div>
       )}
 
-      {/* Generated Pairings Output */}
-      {effectivePlayers.length > 0 && (
+      {/* Generated Pairings Output (Swiss only) */}
+      {tournamentMode === "swiss" && effectivePlayers.length > 0 && (
         <div className="surface-card" style={{ display: "grid", gap: "12px" }}>
           <div
             style={{
@@ -545,9 +650,9 @@ export default function SwissPairingsPanel() {
               </strong>
               <div style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: "2px" }}>
                 {result.acceleratedApplied
-                  ? `Accelerated Swiss active (Round ${result.round} <= ${acceleratedRounds}): Top ${result.acceleratedCutoffCount} seeds carry +1.0 virtual point.`
+                  ? `Accelerated Swiss active (${acceleratedMethod === "baku" ? "FIDE Baku" : `Rounds 1–${acceleratedRounds}`}): Top ${result.acceleratedCutoffCount} seeds carry +${result.acceleratedBonus.toFixed(1)} virtual point${result.acceleratedBonus === 1 ? "" : "s"}.`
                   : accelerated
-                    ? `Round ${result.round} is past accelerated cutoff (Rounds 1–${acceleratedRounds}); paired using standard scores.`
+                    ? `Round ${result.round} is past accelerated cutoff (${acceleratedMethod === "baku" ? "Rounds 1–5" : `Rounds 1–${acceleratedRounds}`}); paired using standard scores.`
                     : "Paired top-half vs bottom-half within score groups with color alternation & rematch avoidance."}
               </div>
             </div>
@@ -814,8 +919,126 @@ export default function SwissPairingsPanel() {
         </div>
       )}
 
+      {tournamentMode === "quads" && (
+        <div style={{ display: "grid", gap: "14px" }}>
+          {quadGroups.length === 0 ? (
+            <div className="surface-card" style={{ padding: "20px", color: "var(--muted)", fontSize: "0.84rem" }}>
+              Paste a roster or upload an NWChess <code>RosterTable.csv</code> file above to split players into rating-sorted round-robin quads of 4.
+            </div>
+          ) : (
+            quadGroups.map((group) => {
+              const qStandings = computeQuadStandings(group, quadResults);
+              const playerById = new Map(group.players.map((p) => [p.id, p]));
+              return (
+                <div key={group.quadNumber} className="surface-card" style={{ display: "grid", gap: "12px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "0.96rem" }}>{group.label}</strong>
+                    <span className="badge mono" style={{ fontSize: "0.7rem" }}>
+                      {group.totalRounds} Rounds · Round-Robin
+                    </span>
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "12px", alignItems: "start" }}>
+                    <div style={{ display: "grid", gap: "8px" }}>
+                      {Array.from({ length: group.totalRounds }, (_, i) => i + 1).map((rd) => {
+                        const rdPairings = group.pairings.filter((p) => p.round === rd);
+                        return (
+                          <div key={rd} className="engine-subcard" style={{ gap: "6px" }}>
+                            <div className="mono" style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--accent)" }}>
+                              Round {rd}
+                            </div>
+                            {rdPairings.map((pair) => {
+                              const key = `${group.quadNumber}-${pair.round}-${pair.board}`;
+                              const w = playerById.get(pair.whiteId);
+                              const b = playerById.get(pair.blackId);
+                              return (
+                                <div
+                                  key={key}
+                                  style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "1fr auto 1fr auto",
+                                    gap: "6px",
+                                    alignItems: "center",
+                                    fontSize: "0.78rem",
+                                  }}
+                                >
+                                  <span style={{ fontWeight: 600 }}>
+                                    {w?.name ?? "?"}{" "}
+                                    <span className="mono" style={{ color: "var(--muted)", fontWeight: 400 }}>
+                                      ({w?.rating || "Unr"})
+                                    </span>
+                                  </span>
+                                  <span style={{ color: "var(--muted)", fontSize: "0.7rem" }}>vs</span>
+                                  <span style={{ fontWeight: 600 }}>
+                                    {b?.name ?? "?"}{" "}
+                                    <span className="mono" style={{ color: "var(--muted)", fontWeight: 400 }}>
+                                      ({b?.rating || "Unr"})
+                                    </span>
+                                  </span>
+                                  <select
+                                    className="select-input mono"
+                                    value={quadResults[key] ?? ""}
+                                    onChange={(e) => {
+                                      const v = e.target.value as BoardResult | "";
+                                      setQuadResults((prev) => {
+                                        const next = { ...prev };
+                                        if (!v) delete next[key];
+                                        else next[key] = v;
+                                        return next;
+                                      });
+                                    }}
+                                    style={{ width: "auto", padding: "3px 6px", fontSize: "0.72rem" }}
+                                  >
+                                    <option value="">Result</option>
+                                    <option value="1-0">1-0</option>
+                                    <option value="1/2-1/2">½-½</option>
+                                    <option value="0-1">0-1</option>
+                                  </select>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="engine-subcard" style={{ gap: "6px" }}>
+                      <div className="mono" style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--muted)" }}>
+                        Standings
+                      </div>
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.78rem" }}>
+                        <thead>
+                          <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border)", color: "var(--muted)", fontSize: "0.7rem" }}>
+                            <th style={{ padding: "4px 6px" }}>#</th>
+                            <th style={{ padding: "4px 6px" }}>Player</th>
+                            <th style={{ padding: "4px 6px" }}>Rtg</th>
+                            <th style={{ padding: "4px 6px" }}>Pts</th>
+                            <th style={{ padding: "4px 6px" }}>SB</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {qStandings.map((row, sIdx) => (
+                            <tr key={row.player.id} style={{ borderBottom: "1px solid var(--border)" }}>
+                              <td className="mono" style={{ padding: "4px 6px", color: "var(--accent)", fontWeight: 700 }}>{sIdx + 1}</td>
+                              <td style={{ padding: "4px 6px", fontWeight: 600 }}>{row.player.name}</td>
+                              <td className="mono" style={{ padding: "4px 6px", color: "var(--muted)" }}>{row.player.rating || "Unr"}</td>
+                              <td className="mono" style={{ padding: "4px 6px", fontWeight: 700 }}>{formatScore(row.points)}</td>
+                              <td className="mono" style={{ padding: "4px 6px", color: "var(--muted)" }}>{row.sonnebornBerger.toFixed(1)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
       {/* Live Standings & Committed Round History */}
-      {effectivePlayers.length > 0 && committedHistory.length > 0 && (
+      {tournamentMode === "swiss" && effectivePlayers.length > 0 && committedHistory.length > 0 && (
         <div className="surface-card" style={{ display: "grid", gap: "10px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
             <strong style={{ fontSize: "0.92rem" }}>

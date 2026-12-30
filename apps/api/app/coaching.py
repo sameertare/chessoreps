@@ -464,8 +464,10 @@ def generate_guided_review_feedback(
     phase: str | None,
     user_thought: str,
     provider_override: str | None = None,
+    follow_up_question: str | None = None,
+    chat_history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Generate a thought-first coaching reply to a player's reasoning on a critical moment."""
+    """Generate a thought-first coaching reply (or multi-turn follow-up answer) on a critical moment."""
     fallback = _build_guided_review_fallback(
         played_move_san=played_move_san,
         best_move_san=best_move_san,
@@ -478,22 +480,56 @@ def generate_guided_review_feedback(
         user_thought=user_thought,
     )
 
+    fq = (follow_up_question or "").strip()
+    if fq:
+        best_label = best_move_san or "the engine move"
+        pv_text = " ".join(best_pv_san[:6]) if best_pv_san else best_label
+        fallback = {
+            **fallback,
+            "acknowledgement": f'Good question: "{fq[:140]}"',
+            "what_went_wrong": (
+                f"In this {phase or 'critical'} position, {best_label} outperforms {played_move_san} "
+                f"by about {round(cp_loss)} cp (PV: {pv_text})."
+            ),
+            "thinking_fix": (
+                f"Compare your idea directly against {best_label}: check forcing replies (checks, captures, threats) first."
+            ),
+        }
+
     provider = active_llm_provider(provider_override)
     if provider == "neuro-symbolic":
         return fallback
 
     best_label = best_move_san or "the engine move"
     pv_text = " ".join(best_pv_san[:6]) if best_pv_san else best_label
+    history_text = ""
+    if chat_history:
+        lines = []
+        for turn in chat_history[-6:]:
+            role = turn.get("role", "user")
+            text = (turn.get("text") or "").strip()[:300]
+            if text:
+                lines.append(f"{role.upper()}: {text}")
+        if lines:
+            history_text = "\nPrior conversation:\n" + "\n".join(lines) + "\n"
+
+    follow_up_block = (
+        f"\nPlayer's follow-up question: {fq}\nAnswer the follow-up directly and concretely.\n"
+        if fq
+        else ""
+    )
+
     prompt = (
         "You are a concise, encouraging chess coach doing a thought-first game review.\n"
         f"Position FEN: {fen_before}\n"
         f"Phase: {phase or 'unknown'} | Opening: {opening_name or 'unknown'}\n"
         f"Move played: {played_move_san} ({classification}, -{win_loss:.1f}% win, {round(cp_loss)} cp loss)\n"
         f"Stockfish best move: {best_label} | PV: {pv_text}\n"
-        f"Player's stated thinking: {user_thought.strip() or '(Player did not type a thought yet.)'}\n\n"
+        f"Player's stated thinking: {user_thought.strip() or '(Player did not type a thought yet.)'}\n"
+        f"{history_text}{follow_up_block}\n"
         "Respond ONLY with valid JSON containing these 4 string keys:\n"
-        '{"acknowledgement": "1 sentence addressing the player\'s thinking directly", '
-        '"what_went_wrong": "1-2 concrete sentences comparing played move vs best move", '
+        '{"acknowledgement": "1 sentence addressing the player\'s thinking or question directly", '
+        '"what_went_wrong": "1-2 concrete sentences comparing ideas vs best move", '
         '"thinking_fix": "1 actionable mental habit / checklist step", '
         '"takeaway_drill": "1 short drill suggestion"}'
     )

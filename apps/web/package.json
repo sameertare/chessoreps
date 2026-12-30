@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsc --outDir /tmp/chessopreps-web-test --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --rootDir src src/lib/chessTensor.ts src/lib/engines.ts src/lib/maiaVocab.ts src/lib/gameAnalysis.ts src/lib/swissPairing.ts src/lib/uscfRating.ts && ln -sfn \"$PWD/node_modules\" /tmp/chessopreps-web-test/node_modules && node -e \"const fs=require('fs');fs.writeFileSync('/tmp/chessopreps-web-test/package.json',JSON.stringify({type:'module'}));const p='/tmp/chessopreps-web-test/lib/gameAnalysis.js';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('./chessTensor','./chessTensor.js'));\" && node --test tests/chessTensor.test.mjs tests/gameAnalysis.test.mjs tests/swissPairing.test.mjs tests/uscfRating.test.mjs",
+    "test": "tsc --outDir /tmp/chessopreps-web-test --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --rootDir src src/lib/chessTensor.ts src/lib/engines.ts src/lib/maiaVocab.ts src/lib/gameAnalysis.ts src/lib/swissPairing.ts src/lib/uscfRating.ts src/lib/fideRating.ts src/lib/quadsPairing.ts && ln -sfn \"$PWD/node_modules\" /tmp/chessopreps-web-test/node_modules && node -e \"const fs=require('fs');fs.writeFileSync('/tmp/chessopreps-web-test/package.json',JSON.stringify({type:'module'}));const p='/tmp/chessopreps-web-test/lib/gameAnalysis.js';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('./chessTensor','./chessTensor.js'));\" && node --test tests/chessTensor.test.mjs tests/gameAnalysis.test.mjs tests/swissPairing.test.mjs tests/uscfRating.test.mjs tests/fideRating.test.mjs tests/quadsPairing.test.mjs",
     "postinstall": "node scripts/sync-engines.mjs"
   },
   "dependencies": {

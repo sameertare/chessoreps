@@ -1,7 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import {
+  loadThinkingErrorLog,
+  summarizeThinkingErrors,
+} from "@/lib/thinkingPatterns";
 
 interface AnalyticsSummary {
   total_cards: number;
@@ -65,6 +69,11 @@ export default function AnalyticsPanel({
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
+  const thinkingSummary = useMemo(
+    () => summarizeThinkingErrors(loadThinkingErrorLog()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [refreshKey, data]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -347,6 +356,38 @@ export default function AnalyticsPanel({
             );
           })}
         </div>
+      </div>
+      <div className="surface-card" style={{ display: "grid", gap: "10px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <strong style={{ fontSize: "0.92rem" }}>Thinking-Error Breakdown</strong>
+          <span className="badge mono" style={{ fontSize: "0.7rem" }}>
+            {thinkingSummary.total} logged · {thinkingSummary.last7DaysCount} last 7d
+          </span>
+        </div>
+        {thinkingSummary.total === 0 ? (
+          <div style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+            Complete a Guided Review moment in Game Analysis to track which thinking errors happen most often.
+          </div>
+        ) : (
+          <div style={{ display: "grid", gap: "7px" }}>
+            {thinkingSummary.byTag.map((row) => (
+              <div key={row.tag} style={{ display: "grid", gap: "3px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem" }}>
+                  <span style={{ color: "var(--text-soft)" }}>{row.tag}</span>
+                  <span className="mono" style={{ color: "var(--muted)" }}>
+                    {row.count} ({row.pct}%)
+                  </span>
+                </div>
+                <div className="maia-bar-track">
+                  <div
+                    className="maia-bar-fill"
+                    style={{ width: `${row.count > 0 ? Math.max(4, row.pct) : 0}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

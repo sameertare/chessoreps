@@ -5,6 +5,10 @@ import {
   computeAgeInitialRating,
   estimateUscfRating,
 } from "@/lib/uscfRating";
+import {
+  estimateFideRating,
+  fideExpectedScore,
+} from "@/lib/fideRating";
 
 interface PresetScenario {
   label: string;
@@ -44,6 +48,8 @@ const PRESET_SCENARIOS: PresetScenario[] = [
 ];
 
 export default function UscfEstimatorPanel() {
+  const [ratingSystem, setRatingSystem] = useState<"uscf" | "fide">("uscf");
+  const [everReached2400, setEverReached2400] = useState(false);
   const [currentRatingText, setCurrentRatingText] = useState("1520");
   const [ageText, setAgeText] = useState("28");
   const [totalGamesText, setTotalGamesText] = useState("45");
@@ -147,6 +153,26 @@ export default function UscfEstimatorPanel() {
     numericFloor,
   ]);
 
+  const fideResult = useMemo(() => {
+    const fideOpps = parsedOpponents.ratings.filter((r) => r >= 1000 && r <= 3500);
+    if (fideOpps.length === 0) return null;
+    return estimateFideRating({
+      currentRating: Math.max(1000, numericCurrentRating),
+      age: numericAge,
+      totalGamesPlayed: numericGamesPlayed,
+      everReached2400,
+      score: numericScore,
+      opponentRatings: fideOpps,
+    });
+  }, [
+    numericCurrentRating,
+    numericAge,
+    numericGamesPlayed,
+    everReached2400,
+    numericScore,
+    parsedOpponents.ratings,
+  ]);
+
   const applyPreset = (preset: PresetScenario) => {
     setCurrentRatingText(preset.currentRating);
     setAgeText(preset.age);
@@ -187,6 +213,18 @@ export default function UscfEstimatorPanel() {
         ? "var(--bad)"
         : "var(--muted)";
 
+  const fideDeltaLabel = fideResult
+    ? `${fideResult.ratingDelta >= 0 ? "+" : ""}${fideResult.ratingDelta}`
+    : "—";
+
+  const fideDeltaColor = !fideResult
+    ? "var(--text)"
+    : fideResult.ratingDelta > 0
+      ? "var(--good)"
+      : fideResult.ratingDelta < 0
+        ? "var(--bad)"
+        : "var(--muted)";
+
   return (
     <div style={{ display: "grid", gap: "14px" }}>
       {/* Header Card */}
@@ -203,20 +241,43 @@ export default function UscfEstimatorPanel() {
           <div style={{ display: "grid", gap: "3px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <h2 className="section-heading" style={{ fontSize: "1.05rem" }}>
-                USCF Rating Estimator
+                {ratingSystem === "uscf" ? "USCF Rating Estimator" : "FIDE Standard Rating Estimator"}
               </h2>
-              <span className="badge mono">US Chess System</span>
-              {result && (
+              <div className="segmented-control" style={{ width: "auto" }}>
+                <button
+                  type="button"
+                  className={`segmented-btn ${ratingSystem === "uscf" ? "active" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: "0.76rem" }}
+                  onClick={() => setRatingSystem("uscf")}
+                >
+                  USCF
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${ratingSystem === "fide" ? "active" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: "0.76rem" }}
+                  onClick={() => setRatingSystem("fide")}
+                >
+                  FIDE Standard
+                </button>
+              </div>
+              {ratingSystem === "uscf" && result && (
                 <span className="badge mono">
                   {result.formulaUsed === "special_provisional"
                     ? "Special Provisional Formula (N <= 8)"
                     : "Standard Formula (N > 8)"}
                 </span>
               )}
+              {ratingSystem === "fide" && fideResult && (
+                <span className="badge mono">
+                  K = {fideResult.kFactor} · 400-pt cap
+                </span>
+              )}
             </div>
             <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--muted)" }}>
-              Follows official US Chess effective-games (N&apos;), K = 800 / (N&apos; + m),
-              age-seeded unrated initialization, Special Provisional bisection, and USCF Bonus Rules.
+              {ratingSystem === "uscf"
+                ? "Follows official US Chess effective-games (N'), K = 800 / (N' + m), age-seeded unrated initialization, Special Provisional bisection, and USCF Bonus Rules."
+                : "Follows official FIDE B.02 Standard rating rules: 400-point rating difference cap, K = 40 / 20 / 10, and FIDE dp performance table."}
             </p>
           </div>
 
@@ -245,6 +306,7 @@ export default function UscfEstimatorPanel() {
       </section>
 
       {/* Main Split Grid: Inputs + Results */}
+      {ratingSystem === "uscf" && (
       <div
         style={{
           display: "grid",
@@ -634,6 +696,241 @@ export default function UscfEstimatorPanel() {
           )}
         </section>
       </div>
+      )}
+
+      {ratingSystem === "fide" && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+            gap: "14px",
+            alignItems: "start",
+          }}
+        >
+          {/* Left: FIDE Input Form */}
+          <section className="surface-card" style={{ display: "grid", gap: "14px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+              <span className="section-heading">Player &amp; Tournament Inputs</span>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
+                gap: "10px",
+              }}
+            >
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span className="field-label">Current FIDE Rating</span>
+                <input
+                  type="number"
+                  className="text-input mono"
+                  min={1000}
+                  max={3200}
+                  value={currentRatingText}
+                  onChange={(e) => setCurrentRatingText(e.target.value)}
+                />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span className="field-label">Age (Years)</span>
+                <input
+                  type="number"
+                  className="text-input mono"
+                  min={1}
+                  max={120}
+                  value={ageText}
+                  onChange={(e) => setAgeText(e.target.value)}
+                />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span className="field-label">Prior FIDE Games</span>
+                <input
+                  type="number"
+                  className="text-input mono"
+                  min={0}
+                  max={5000}
+                  value={totalGamesText}
+                  onChange={(e) => setTotalGamesText(e.target.value)}
+                />
+              </label>
+
+              <label style={{ display: "grid", gap: "5px" }}>
+                <span className="field-label">Tournament Score (S)</span>
+                <input
+                  type="number"
+                  className="text-input mono"
+                  min={0}
+                  max={Math.max(50, fideResult?.gamesCount || 50)}
+                  step={0.5}
+                  value={scoreText}
+                  onChange={(e) => setScoreText(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "0.82rem",
+                color: "var(--text-soft)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={everReached2400}
+                onChange={(e) => setEverReached2400(e.target.checked)}
+              />
+              Player has ever reached 2400+ FIDE (locks K = 10)
+            </label>
+
+            {/* Rounds & Individual Opponent Ratings */}
+            <div style={{ display: "grid", gap: "10px" }}>
+              <div style={{ display: "flex", alignItems: "end", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                <label style={{ display: "grid", gap: "5px", width: "130px" }}>
+                  <span className="field-label">Rounds (1–20)</span>
+                  <input
+                    type="number"
+                    className="text-input mono"
+                    min={1}
+                    max={20}
+                    value={roundsCount}
+                    onChange={(e) => handleRoundsChange(e.target.value)}
+                  />
+                </label>
+                <span className="badge mono" style={{ marginBottom: "6px" }}>
+                  {fideResult?.validOpponents.length ?? 0} / {roundsCount} valid FIDE (1000–3500)
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))",
+                  gap: "8px",
+                }}
+              >
+                {opponentInputs.map((val, idx) => (
+                  <label key={idx} style={{ display: "grid", gap: "4px" }}>
+                    <span className="field-label" style={{ fontSize: "0.74rem" }}>
+                      Round {idx + 1}
+                    </span>
+                    <input
+                      type="number"
+                      className="text-input mono"
+                      min={1000}
+                      max={3500}
+                      placeholder="e.g. 1650"
+                      value={val}
+                      onChange={(e) => handleOpponentChange(idx, e.target.value)}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Right: FIDE Results & Breakdown */}
+          <section style={{ display: "grid", gap: "14px" }}>
+            {!fideResult ? (
+              <div className="surface-card" style={{ padding: "24px", textAlign: "center" }}>
+                <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.9rem" }}>
+                  Enter one or more opponent FIDE ratings (1000–3500) to compute your post-event
+                  FIDE Standard rating, K-factor, expected score, and performance rating.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <div className="kpi-label">Post-Event Rating</div>
+                    <div className="kpi-value mono" style={{ display: "flex", alignItems: "baseline", gap: "8px" }}>
+                      <span>{fideResult.newRating}</span>
+                      <span style={{ fontSize: "0.95rem", color: fideDeltaColor }}>{fideDeltaLabel}</span>
+                    </div>
+                    <div className="kpi-sub">
+                      Pre-event: <span className="mono">{Math.max(1000, numericCurrentRating)}</span>
+                    </div>
+                  </div>
+
+                  <div className="kpi-card">
+                    <div className="kpi-label">Performance Rating</div>
+                    <div className="kpi-value mono">{fideResult.performanceRating}</div>
+                    <div className="kpi-sub">
+                      Avg opp <span className="mono">{fideResult.avgOpponentRating}</span> ·{" "}
+                      <span className="mono">{fideResult.score}</span> /{" "}
+                      <span className="mono">{fideResult.gamesCount}</span>
+                    </div>
+                  </div>
+
+                  <div className="kpi-card">
+                    <div className="kpi-label">K-Factor</div>
+                    <div className="kpi-value mono">{fideResult.kFactor}</div>
+                    <div className="kpi-sub">{fideResult.kReason}</div>
+                  </div>
+
+                  <div className="kpi-card">
+                    <div className="kpi-label">Expected Score</div>
+                    <div className="kpi-value mono">{fideResult.expectedScore.toFixed(2)}</div>
+                    <div className="kpi-sub">
+                      S − E ={" "}
+                      <span className="mono">
+                        {fideResult.scoreDiff >= 0 ? "+" : ""}
+                        {fideResult.scoreDiff.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="surface-card" style={{ display: "grid", gap: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                    <span className="section-heading">Opponent Expectancy (400-pt Capped)</span>
+                    <span className="badge mono">ΣE = {fideResult.expectedScore.toFixed(2)}</span>
+                  </div>
+
+                  <div className="table-scroll">
+                    <table className="clean-table">
+                      <thead>
+                        <tr>
+                          <th>Round</th>
+                          <th>Opponent Rating</th>
+                          <th>Effective Diff</th>
+                          <th>Expected Score</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fideResult.validOpponents.map((opp, idx) => {
+                          const playerR = Math.max(1000, numericCurrentRating);
+                          const rawDiff = opp - playerR;
+                          const cappedDiff = Math.max(-400, Math.min(400, rawDiff));
+                          const exp = fideExpectedScore(playerR, opp);
+                          return (
+                            <tr key={idx}>
+                              <td className="mono">#{idx + 1}</td>
+                              <td className="mono">{opp}</td>
+                              <td className="mono">
+                                {cappedDiff >= 0 ? `+${cappedDiff}` : cappedDiff}
+                                {rawDiff !== cappedDiff ? " (capped)" : ""}
+                              </td>
+                              <td className="mono">
+                                {(exp * 100).toFixed(1)}% ({exp.toFixed(3)})
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

@@ -164,6 +164,8 @@ class GuidedReviewFeedbackRequest(BaseModel):
     phase: str | None = None
     user_thought: str = ""
     provider: str | None = None
+    follow_up_question: str | None = None
+    chat_history: list[dict[str, str]] = Field(default_factory=list)
 
 
 async def _ensure_missing_embeddings(
@@ -1041,6 +1043,8 @@ async def guided_review_feedback(req: GuidedReviewFeedbackRequest) -> dict:
         phase=req.phase,
         user_thought=req.user_thought,
         provider_override=req.provider,
+        follow_up_question=req.follow_up_question,
+        chat_history=req.chat_history,
     )
     return {"feedback": feedback}
 

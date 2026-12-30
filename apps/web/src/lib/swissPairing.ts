@@ -34,6 +34,8 @@ export interface ParsedTournamentResult {
 export interface SwissPairingOptions {
   accelerated: boolean;
   acceleratedRounds: number;
+  acceleratedBonus?: 1 | 0.5;
+  acceleratedMethod?: "fixed" | "baku";
   forbidRepeatOpponents: boolean;
   oddByePoints: 1 | 0.5;
 }
@@ -67,6 +69,7 @@ export interface SwissByeEntry {
 export interface SwissRoundResult {
   round: number;
   acceleratedApplied: boolean;
+  acceleratedBonus: number;
   acceleratedCutoffCount: number;
   pairings: SwissBoardPairing[];
   byes: SwissByeEntry[];
@@ -912,8 +915,19 @@ export function generateSwissPairings(
   }
 
   // Compute Accelerated Swiss Group A cutoff over initial seeded order
-  const acceleratedApplied =
-    options.accelerated && round <= Math.max(1, options.acceleratedRounds);
+  const acceleratedMethod = options.acceleratedMethod ?? "fixed";
+  const roundVirtualBonus = !options.accelerated
+    ? 0
+    : acceleratedMethod === "baku"
+      ? round <= 3
+        ? 1.0
+        : round <= 5
+          ? 0.5
+          : 0
+      : round <= Math.max(1, options.acceleratedRounds)
+        ? (options.acceleratedBonus ?? 1.0)
+        : 0;
+  const acceleratedApplied = roundVirtualBonus > 0;
   const seededAll = [...players].sort(
     (a, b) => b.rating - a.rating || a.startRank - b.startRank
   );
@@ -931,7 +945,8 @@ export function generateSwissPairings(
   );
 
   const states: PlayerRoundState[] = activePlayers.map((player) => {
-    const virtualBonus = acceleratedApplied && topHalfIds.has(player.id) ? 1.0 : 0;
+    const virtualBonus =
+      acceleratedApplied && topHalfIds.has(player.id) ? roundVirtualBonus : 0;
     const cs = computeColorStats(player.colorHistory);
     return {
       player,
@@ -1053,6 +1068,7 @@ export function generateSwissPairings(
   return {
     round,
     acceleratedApplied,
+    acceleratedBonus: roundVirtualBonus,
     acceleratedCutoffCount,
     pairings,
     byes,

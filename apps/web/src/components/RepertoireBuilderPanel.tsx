@@ -41,7 +41,16 @@ interface PathStep {
 
 interface RepertoireBuilderPanelProps {
   onRepertoireImported?: (repertoireId: string) => Promise<void> | void;
+  onAnalyzeGames?: (pgn: string) => void;
 }
+
+type TimeControl = "bullet" | "blitz" | "rapid" | "classical";
+const TIME_CONTROL_OPTIONS: { id: TimeControl; label: string }[] = [
+  { id: "bullet", label: "Bullet" },
+  { id: "blitz", label: "Blitz" },
+  { id: "rapid", label: "Rapid" },
+  { id: "classical", label: "Classical" },
+];
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const START_NORM_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
@@ -86,6 +95,7 @@ function formatShortEval(ev: StockfishEval | null): string {
 
 export default function RepertoireBuilderPanel({
   onRepertoireImported,
+  onAnalyzeGames,
 }: RepertoireBuilderPanelProps) {
   const [platform, setPlatform] = useState<"lichess" | "chesscom" | "both">("both");
   const [lichessUser, setLichessUser] = useState("");
@@ -93,6 +103,13 @@ export default function RepertoireBuilderPanel({
   const [side, setSide] = useState<TreeSideFilter>("both");
   const [countOption, setCountOption] = useState<"100" | "200" | "all">("100");
   const [sinceDate, setSinceDate] = useState("");
+  const [timeControls, setTimeControls] = useState<TimeControl[]>(["bullet", "blitz", "rapid", "classical"]);
+
+  const toggleTimeControl = (tc: TimeControl) => {
+    setTimeControls((prev) =>
+      prev.includes(tc) ? prev.filter((x) => x !== tc) : [...prev, tc]
+    );
+  };
 
   const [showForm, setShowForm] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -368,6 +385,7 @@ export default function RepertoireBuilderPanel({
           side: reqSide,
           limit,
           since_date: sinceDate.trim() || null,
+          time_controls: timeControls.length > 0 ? timeControls : null,
           max_ply: 20,
           save_as_repertoire: false,
         }),
@@ -481,6 +499,7 @@ export default function RepertoireBuilderPanel({
           side,
           limit,
           since_date: sinceDate.trim() || null,
+          time_controls: timeControls.length > 0 ? timeControls : null,
           max_ply: 20,
           save_as_repertoire: true,
         }),
@@ -628,8 +647,42 @@ export default function RepertoireBuilderPanel({
               onClick={handleDownloadTreeFile}
               style={{ padding: "5px 11px", fontSize: "0.72rem", letterSpacing: "0.04em", textTransform: "uppercase" }}
             >
-              Save Tree
+              Save .tree
             </button>
+            {rawGamesPgn && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  const baseName =
+                    [lichessUser.trim(), chesscomUser.trim()].filter(Boolean).join("-") || "games";
+                  const fname = `${baseName.toLowerCase().replace(/[^a-z0-9-_]+/g, "-")}-${side}-games.pgn`;
+                  const blob = new Blob([rawGamesPgn], { type: "application/x-chess-pgn;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = fname;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  setStatusNote(`Downloaded ${fname}`);
+                }}
+                style={{ padding: "5px 10px", fontSize: "0.72rem" }}
+              >
+                ⬇ .pgn
+              </button>
+            )}
+            {rawGamesPgn && onAnalyzeGames && (
+              <button
+                type="button"
+                className="btn-ghost accent"
+                onClick={() => onAnalyzeGames(rawGamesPgn)}
+                style={{ padding: "5px 10px", fontSize: "0.72rem" }}
+              >
+                Analyze All →
+              </button>
+            )}
             <button
               type="button"
               className="btn-ghost"
@@ -738,6 +791,31 @@ export default function RepertoireBuilderPanel({
                 style={{ padding: "6px 9px", fontSize: "0.82rem" }}
               />
             </label>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", alignItems: "center" }}>
+              <span style={{ fontSize: "0.72rem", color: "var(--muted)", marginRight: "4px" }}>Time Controls:</span>
+              {TIME_CONTROL_OPTIONS.map((tc) => {
+                const active = timeControls.includes(tc.id);
+                return (
+                  <button
+                    key={tc.id}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => toggleTimeControl(tc.id)}
+                    className={`btn-ghost ${active ? "accent" : ""}`}
+                    style={{
+                      padding: "3px 9px",
+                      fontSize: "0.72rem",
+                      opacity: active ? 1 : 0.55,
+                    }}
+                  >
+                    {tc.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>

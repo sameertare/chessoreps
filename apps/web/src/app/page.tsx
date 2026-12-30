@@ -7,8 +7,10 @@ import CoachingPanel from "@/components/CoachingPanel";
 import MaiaSparBoard, { type CustomSparPosition } from "@/components/MaiaSparBoard";
 import AnalyticsPanel from "@/components/AnalyticsPanel";
 import GameAnalysisPanel from "@/components/GameAnalysisPanel";
+import LiveWatchPanel from "@/components/LiveWatchPanel";
 import ExternalImportPanel from "@/components/ExternalImportPanel";
 import RepertoireBuilderPanel from "@/components/RepertoireBuilderPanel";
+import DailyPlanCard from "@/components/DailyPlanCard";
 import SwissPairingsPanel from "@/components/SwissPairingsPanel";
 import UscfEstimatorPanel from "@/components/UscfEstimatorPanel";
 import RepertoireTreePanel, {
@@ -44,7 +46,7 @@ export default function HomePage() {
   const [maiaElo, setMaiaElo] = useState<MaiaEloBucket>(1500);
   const [topHumanPrediction, setTopHumanPrediction] = useState<MaiaMovePrediction | null>(null);
   const [drillMode, setDrillMode] = useState<"line" | "due">("line");
-  const [viewTab, setViewTab] = useState<"home" | "drill" | "builder" | "spar" | "tree" | "import" | "analysis" | "analytics" | "swiss" | "uscf">("home");
+  const [viewTab, setViewTab] = useState<"home" | "drill" | "builder" | "spar" | "tree" | "import" | "analysis" | "live" | "analytics" | "swiss" | "uscf">("home");
   const [treeNodes, setTreeNodes] = useState<RepertoireTreeNode[]>([]);
   const [loadingTree, setLoadingTree] = useState(false);
   const [lineReplyNote, setLineReplyNote] = useState<string | null>(null);
@@ -765,22 +767,22 @@ export default function HomePage() {
 
             <button
               type="button"
-              className={`feature-nav-btn ${viewTab === "import" ? "active" : ""}`}
-              onClick={() => setViewTab("import")}
-              title="Import & merge Bullet, Blitz, Rapid, Classical games from Lichess & Chess.com"
-            >
-              <span>☁</span>
-              <span>Import Online Games</span>
-            </button>
-
-            <button
-              type="button"
               className={`feature-nav-btn ${viewTab === "analysis" ? "active" : ""}`}
               onClick={() => setViewTab("analysis")}
               title="Stockfish 19 & Maia-2 analysis, PV comparison & save to drills"
             >
               <span>🔍</span>
               <span>Game Analysis</span>
+            </button>
+
+            <button
+              type="button"
+              className={`feature-nav-btn ${viewTab === "live" ? "active" : ""}`}
+              onClick={() => setViewTab("live")}
+              title="Watch live Lichess games & TV with local Stockfish 19 evaluation"
+            >
+              <span>📡</span>
+              <span>Live Watch</span>
             </button>
 
             <button
@@ -800,7 +802,7 @@ export default function HomePage() {
               title="Swiss & Accelerated Swiss round pairings with website header & bye parsing"
             >
               <span>🏆</span>
-              <span>Swiss Pairings</span>
+              <span>Pairings</span>
             </button>
 
             <button
@@ -810,7 +812,7 @@ export default function HomePage() {
               title="USCF Rating Estimator using official US Chess formulas & bonus rules"
             >
               <span>📈</span>
-              <span>USCF Estimator</span>
+              <span>Rating Estimator</span>
             </button>
           </nav>
 
@@ -1011,161 +1013,58 @@ export default function HomePage() {
 
         <section className="main-stage">
           {viewTab === "home" && (
-            <div style={{ display: "grid", gap: "18px" }}>
-              {/* Chessalyz-inspired Coaching Hero */}
+            <div style={{ display: "grid", gap: "16px", maxWidth: "1080px" }}>
+              {/* Clean Compact Header */}
               <div
                 className="surface-card"
                 style={{
-                  padding: "28px 26px",
-                  display: "grid",
-                  gap: "18px",
+                  padding: "20px 22px",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "16px",
                   background:
                     "radial-gradient(circle at top right, var(--accent-soft), transparent 55%), var(--bg-card)",
                   border: "1px solid var(--border-strong)",
                 }}
               >
-                <div style={{ display: "grid", gap: "8px", maxWidth: "700px" }}>
-                  <span className="badge eco" style={{ width: "fit-content", fontSize: "0.72rem" }}>
-                    Guided Training Workspace · Stockfish 19 Full + Maia-2
-                  </span>
-                  <h2 style={{ margin: 0, fontSize: "1.85rem", lineHeight: 1.15, letterSpacing: "-0.02em" }}>
+                <div style={{ display: "grid", gap: "4px", maxWidth: "600px" }}>
+                  <h2 style={{ margin: 0, fontSize: "1.45rem", lineHeight: 1.2, letterSpacing: "-0.02em" }}>
                     Fix the thinking. The rating follows.
                   </h2>
-                  <p style={{ margin: 0, color: "var(--text-soft)", fontSize: "0.95rem", lineHeight: 1.55 }}>
-                    Review your games through guided critical moments first, turn real mistakes into spaced-repetition drills, and spar key positions against human-like Maia-2.
+                  <p style={{ margin: 0, color: "var(--muted)", fontSize: "0.86rem", lineHeight: 1.45 }}>
+                    Stockfish 19 Full · Maia-2 · Guided Game Review · Spaced Repetition
                   </p>
                 </div>
 
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ padding: "10px 18px", fontSize: "0.9rem" }}
-                    onClick={() => setViewTab("analysis")}
-                  >
-                    🔍 Analyze a Game
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost accent"
-                    style={{ padding: "10px 16px", fontSize: "0.88rem" }}
-                    onClick={() => setViewTab("drill")}
-                  >
-                    ♟ Start Drills{totalDue > 0 ? ` (${totalDue} due)` : ""}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ padding: "10px 16px", fontSize: "0.88rem" }}
-                    onClick={() => setViewTab("spar")}
-                  >
-                    ⚡ Spar vs Maia-2
-                  </button>
-                </div>
-              </div>
-
-              {/* Today's 3-Step Coaching Loop */}
-              <div style={{ display: "grid", gap: "10px" }}>
-                <h3 style={{ margin: 0, fontSize: "0.95rem", color: "var(--text-soft)" }}>
-                  Today&apos;s Coaching Loop
-                </h3>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-                    gap: "12px",
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="surface-card"
-                    onClick={() => setViewTab("drill")}
-                    style={{
-                      textAlign: "left",
-                      cursor: "pointer",
-                      display: "grid",
-                      gap: "8px",
-                      padding: "18px",
-                      border: "1px solid var(--border)",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span className="badge mono" style={{ fontSize: "0.7rem" }}>Step 1</span>
-                      <span className="mono" style={{ fontSize: "0.78rem", color: totalDue > 0 ? "var(--accent)" : "var(--muted)", fontWeight: 600 }}>
-                        {totalDue} due
-                      </span>
-                    </div>
-                    <strong style={{ fontSize: "0.98rem", color: "var(--text)" }}>Review Due Drills</strong>
-                    <span style={{ fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.45 }}>
-                      Keep your opening lines sharp with active recall and spaced repetition.
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="surface-card"
-                    onClick={() => setViewTab("analysis")}
-                    style={{
-                      textAlign: "left",
-                      cursor: "pointer",
-                      display: "grid",
-                      gap: "8px",
-                      padding: "18px",
-                      border: "1px solid var(--border)",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span className="badge mono" style={{ fontSize: "0.7rem" }}>Step 2</span>
-                      <span className="mono" style={{ fontSize: "0.76rem", color: "var(--muted)" }}>Guided Review</span>
-                    </div>
-                    <strong style={{ fontSize: "0.98rem", color: "var(--text)" }}>Spot Critical Moments</strong>
-                    <span style={{ fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.45 }}>
-                      Write down your thinking before revealing Stockfish 19 Full and Maia-2.
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="surface-card"
-                    onClick={() => setViewTab("spar")}
-                    style={{
-                      textAlign: "left",
-                      cursor: "pointer",
-                      display: "grid",
-                      gap: "8px",
-                      padding: "18px",
-                      border: "1px solid var(--border)",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span className="badge mono" style={{ fontSize: "0.7rem" }}>Step 3</span>
-                      <span className="mono" style={{ fontSize: "0.76rem", color: "var(--muted)" }}>1100–1900 Elo</span>
-                    </div>
-                    <strong style={{ fontSize: "0.98rem", color: "var(--text)" }}>Spar vs Human-Like Maia-2</strong>
-                    <span style={{ fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.45 }}>
-                      Practice your repertoire and tough game moments against realistic replies.
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Workspace Snapshot + Full Toolkit */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
-                <div className="surface-card" style={{ display: "grid", gap: "10px", padding: "18px" }}>
-                  <strong style={{ fontSize: "0.9rem" }}>Your Repertoire Snapshot</strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                    <div className="kpi-card">
-                      <span className="kpi-label">Repertoires</span>
-                      <span className="kpi-value mono">{repertoires.length}</span>
-                    </div>
-                    <div className="kpi-card">
-                      <span className="kpi-label">Due Cards</span>
-                      <span className="kpi-value mono">{totalDue}</span>
-                    </div>
+                <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+                  <div className="kpi-card" style={{ minWidth: "96px", padding: "10px 14px" }}>
+                    <span className="kpi-label">Repertoires</span>
+                    <span className="kpi-value mono" style={{ fontSize: "1.2rem" }}>{repertoires.length}</span>
                   </div>
+                  <div className="kpi-card" style={{ minWidth: "96px", padding: "10px 14px" }}>
+                    <span className="kpi-label">Due Cards</span>
+                    <span className="kpi-value mono" style={{ fontSize: "1.2rem", color: totalDue > 0 ? "var(--accent)" : undefined }}>{totalDue}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Single Primary Action Checklist (15 / 30 / 45 min + Streak) */}
+              <DailyPlanCard
+                totalDue={totalDue}
+                onGoDrills={() => setViewTab("drill")}
+                onGoAnalysis={() => setViewTab("analysis")}
+                onGoSpar={() => setViewTab("spar")}
+              />
+
+              {/* Compact Bottom Row: Active Repertoire + Quick Tools */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "12px" }}>
+                <div className="surface-card" style={{ display: "grid", gap: "6px", padding: "16px 18px" }}>
+                  <strong style={{ fontSize: "0.88rem" }}>Active Repertoire</strong>
                   {selectedRep ? (
                     <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-                      Active: <strong style={{ color: "var(--text)" }}>{selectedRep.title}</strong> ({selectedRep.side}, {selectedRep.total_nodes} moves)
+                      <strong style={{ color: "var(--text)" }}>{selectedRep.title}</strong> · {selectedRep.side} · {selectedRep.total_nodes} moves
                     </div>
                   ) : (
                     <div style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
@@ -1174,11 +1073,11 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <div className="surface-card" style={{ display: "grid", gap: "10px", padding: "18px" }}>
-                  <strong style={{ fontSize: "0.9rem" }}>All Tools</strong>
+                <div className="surface-card" style={{ display: "grid", gap: "8px", padding: "16px 18px" }}>
+                  <strong style={{ fontSize: "0.88rem" }}>More Tools</strong>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                    <button type="button" className="btn-ghost" onClick={() => setViewTab("import")}>
-                      ☁ Import Online Games
+                    <button type="button" className="btn-ghost" onClick={() => setViewTab("builder")}>
+                      🌳 Repertoire Builder
                     </button>
                     <button type="button" className="btn-ghost" onClick={() => setViewTab("tree")}>
                       🌿 Repertoire Lines
@@ -1187,10 +1086,10 @@ export default function HomePage() {
                       📊 Insights
                     </button>
                     <button type="button" className="btn-ghost" onClick={() => setViewTab("swiss")}>
-                      🏆 Swiss Pairings
+                      🏆 Pairings
                     </button>
                     <button type="button" className="btn-ghost" onClick={() => setViewTab("uscf")}>
-                      📈 USCF Estimator
+                      📈 Rating Estimator
                     </button>
                   </div>
                 </div>
@@ -1260,6 +1159,16 @@ export default function HomePage() {
             </div>
           )}
 
+          <div style={{ display: viewTab === "live" ? "block" : "none" }}>
+            <LiveWatchPanel
+              isActiveTab={viewTab === "live"}
+              onAnalyzePgn={(pgn) => {
+                setExternalAnalysisPgn({ id: Date.now(), pgn });
+                setViewTab("analysis");
+              }}
+            />
+          </div>
+
           <div style={{ display: viewTab === "swiss" ? "block" : "none" }}>
             <SwissPairingsPanel />
           </div>
@@ -1274,6 +1183,10 @@ export default function HomePage() {
                 await fetchRepertoires();
                 setSelectedRepId(repId);
                 await fetchDueCards(repId, drillMode);
+              }}
+              onAnalyzeGames={(pgn) => {
+                setExternalAnalysisPgn({ id: Date.now(), pgn });
+                setViewTab("analysis");
               }}
             />
           </div>
@@ -1312,7 +1225,8 @@ export default function HomePage() {
           viewTab === "uscf" ||
           viewTab === "builder" ||
           viewTab === "import" ||
-          viewTab === "analysis" ? null : viewTab === "analytics" ? (
+          viewTab === "analysis" ||
+          viewTab === "live" ? null : viewTab === "analytics" ? (
             <AnalyticsPanel
               selectedRepId={selectedRepId}
               refreshKey={repRefreshKey}
