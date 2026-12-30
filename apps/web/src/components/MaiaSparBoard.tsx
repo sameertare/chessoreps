@@ -105,6 +105,7 @@ export default function MaiaSparBoard({
 
   const [elo, setElo] = useState<MaiaEloBucket>(1500);
   const [replyStyle, setReplyStyle] = useState<"weighted" | "top">("weighted");
+  const storageKey = `firstmove.spar.session.${repertoireId}.${customPosition?.id ?? "book"}`;
   const [engineStatus, setEngineStatus] = useState<EngineStatus>({
     stockfish: "idle",
     maia: "idle",
@@ -395,8 +396,26 @@ export default function MaiaSparBoard({
       detail: badCustomFen ? null : customPosition?.detail ?? null,
     });
     setGameEpoch((n) => n + 1);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Ignore
+    }
     syncBoard();
-  }, [customPosition, side, syncBoard]);
+  }, [customPosition, side, storageKey, syncBoard]);
+
+  // Persist in-progress sparring session (moves, Elo, reply style) across refreshes
+  useEffect(() => {
+    if (history.length === 0) return;
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ history, elo, replyStyle, fen })
+      );
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
+  }, [history, elo, replyStyle, fen, storageKey]);
 
   useEffect(() => {
     const repChanged = prevRepIdRef.current !== repertoireId;
@@ -414,14 +433,60 @@ export default function MaiaSparBoard({
       chess = new Chess();
       badCustomFen = true;
     }
+
+    // Restore saved sparring moves for this repertoire/position if present
+    let restoredHistory: SparMoveEntry[] = [];
+    if (!badCustomFen) {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const saved = JSON.parse(raw) as {
+            history?: SparMoveEntry[];
+            elo?: MaiaEloBucket;
+            replyStyle?: "weighted" | "top";
+          };
+          if (saved.elo && MAIA_ELO_BUCKETS.includes(saved.elo)) {
+            setElo(saved.elo);
+          }
+          if (saved.replyStyle === "weighted" || saved.replyStyle === "top") {
+            setReplyStyle(saved.replyStyle);
+          }
+          if (Array.isArray(saved.history) && saved.history.length > 0) {
+            const replay = new Chess(customPosition?.fen || undefined);
+            let ok = true;
+            for (const entry of saved.history) {
+              const mv = replay.move({
+                from: entry.uci.slice(0, 2) as Square,
+                to: entry.uci.slice(2, 4) as Square,
+                promotion: entry.uci.length > 4 ? entry.uci[4] : undefined,
+              });
+              if (!mv) {
+                ok = false;
+                break;
+              }
+            }
+            if (ok) {
+              chess = replay;
+              restoredHistory = saved.history;
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed saved session
+      }
+    }
+
     chessRef.current = chess;
     const turn = chess.turn();
     const isUsersTurn = turn === (side === "white" ? "w" : "b");
+    const lastRestoredUci =
+      restoredHistory.length > 0 ? restoredHistory[restoredHistory.length - 1].uci : undefined;
 
     const cg = Chessground(boardRef.current, {
       fen: chess.fen(),
       orientation: side,
       turnColor: turn === "w" ? "white" : "black",
+      lastMove: lastRestoredUci ? uciToKeys(lastRestoredUci) : undefined,
       movable: {
         free: false,
         color: isUsersTurn ? side : undefined,
@@ -440,12 +505,17 @@ export default function MaiaSparBoard({
     cgRef.current = cg;
     pendingMaiaFenRef.current = null;
     setRawSfEval(null);
-    setHistory([]);
+    setHistory(restoredHistory);
     setFen(chess.fen());
     if (badCustomFen) {
       setBanner({
         kind: "info",
         text: "Invalid custom position FEN — loaded starting position instead.",
+      });
+    } else if (restoredHistory.length > 0) {
+      setBanner({
+        kind: "info",
+        text: `Resumed sparring session (${restoredHistory.length} moves played).`,
       });
     } else if (customPosition) {
       setBanner({

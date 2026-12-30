@@ -8,6 +8,7 @@ import MaiaSparBoard, { type CustomSparPosition } from "@/components/MaiaSparBoa
 import AnalyticsPanel from "@/components/AnalyticsPanel";
 import GameAnalysisPanel from "@/components/GameAnalysisPanel";
 import ExternalImportPanel from "@/components/ExternalImportPanel";
+import RepertoireBuilderPanel from "@/components/RepertoireBuilderPanel";
 import SwissPairingsPanel from "@/components/SwissPairingsPanel";
 import UscfEstimatorPanel from "@/components/UscfEstimatorPanel";
 import RepertoireTreePanel, {
@@ -43,7 +44,7 @@ export default function HomePage() {
   const [maiaElo, setMaiaElo] = useState<MaiaEloBucket>(1500);
   const [topHumanPrediction, setTopHumanPrediction] = useState<MaiaMovePrediction | null>(null);
   const [drillMode, setDrillMode] = useState<"line" | "due">("line");
-  const [viewTab, setViewTab] = useState<"home" | "drill" | "spar" | "tree" | "import" | "analysis" | "analytics" | "swiss" | "uscf">("home");
+  const [viewTab, setViewTab] = useState<"home" | "drill" | "builder" | "spar" | "tree" | "import" | "analysis" | "analytics" | "swiss" | "uscf">("home");
   const [treeNodes, setTreeNodes] = useState<RepertoireTreeNode[]>([]);
   const [loadingTree, setLoadingTree] = useState(false);
   const [lineReplyNote, setLineReplyNote] = useState<string | null>(null);
@@ -83,11 +84,18 @@ export default function HomePage() {
     try {
       const savedTheme = localStorage.getItem("chessopreps.theme") as ThemeId | null;
       const savedLayout = localStorage.getItem("chessopreps.layout") as LayoutId | null;
+      const savedCustomSpar = localStorage.getItem("firstmove.spar.customPos");
       if (savedTheme && THEME_PRESETS.some((t) => t.id === savedTheme)) {
         setTheme(savedTheme);
       }
       if (savedLayout && LAYOUT_PRESETS.some((l) => l.id === savedLayout)) {
         setLayout(savedLayout);
+      }
+      if (savedCustomSpar) {
+        const parsed = JSON.parse(savedCustomSpar) as CustomSparPosition;
+        if (parsed && typeof parsed.fen === "string" && parsed.title) {
+          setCustomSparPos(parsed);
+        }
       }
     } catch {
       // Ignore storage access failures
@@ -102,6 +110,18 @@ export default function HomePage() {
       // Ignore
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      if (customSparPos) {
+        localStorage.setItem("firstmove.spar.customPos", JSON.stringify(customSparPos));
+      } else {
+        localStorage.removeItem("firstmove.spar.customPos");
+      }
+    } catch {
+      // Ignore storage access failures
+    }
+  }, [customSparPos]);
 
   useEffect(() => {
     document.documentElement.dataset.layout = layout;
@@ -686,7 +706,7 @@ export default function HomePage() {
 
       <div
         className={`layout-root ${
-          viewTab === "home" || viewTab === "analysis" || viewTab === "import" || viewTab === "swiss" || viewTab === "uscf"
+          viewTab === "home" || viewTab === "builder" || viewTab === "analysis" || viewTab === "import" || viewTab === "swiss" || viewTab === "uscf"
             ? "full-stage"
             : "has-rep-rail"
         }`}
@@ -711,6 +731,16 @@ export default function HomePage() {
               <span>♟</span>
               <span>Drill Studio</span>
               {totalDue > 0 && <span className="feature-nav-count">{totalDue}</span>}
+            </button>
+
+            <button
+              type="button"
+              className={`feature-nav-btn ${viewTab === "builder" ? "active" : ""}`}
+              onClick={() => setViewTab("builder")}
+              title="Build an interactive opening tree from Lichess, Chess.com, or both and export .tree"
+            >
+              <span>🌳</span>
+              <span>Repertoire Builder</span>
             </button>
 
             <button
@@ -1238,6 +1268,16 @@ export default function HomePage() {
             <UscfEstimatorPanel />
           </div>
 
+          <div style={{ display: viewTab === "builder" ? "block" : "none" }}>
+            <RepertoireBuilderPanel
+              onRepertoireImported={async (repId) => {
+                await fetchRepertoires();
+                setSelectedRepId(repId);
+                await fetchDueCards(repId, drillMode);
+              }}
+            />
+          </div>
+
           <div style={{ display: viewTab === "import" ? "block" : "none" }}>
             <ExternalImportPanel
               onRepertoireImported={async (repId) => {
@@ -1270,6 +1310,7 @@ export default function HomePage() {
 
           {viewTab === "swiss" ||
           viewTab === "uscf" ||
+          viewTab === "builder" ||
           viewTab === "import" ||
           viewTab === "analysis" ? null : viewTab === "analytics" ? (
             <AnalyticsPanel
