@@ -555,6 +555,113 @@ button:disabled {
   background: var(--accent-soft);
 }
 
+.nav-group-label {
+  padding: 10px 10px 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  user-select: none;
+}
+
+.nav-group-label:first-child {
+  padding-top: 4px;
+}
+
+:root[data-layout="topbar"] .nav-group-label {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .nav-group-label {
+    display: none;
+  }
+}
+
+.coach-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.86rem;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.24);
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.coach-fab:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.coach-drawer {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 60;
+  width: min(380px, calc(100vw - 24px));
+  height: min(500px, calc(100vh - 96px));
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+
+.coach-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.coach-drawer-body {
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.coach-drawer-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.coach-msg {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  max-width: 92%;
+}
+
+.coach-msg.user {
+  margin-left: auto;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.coach-msg.coach {
+  margin-right: auto;
+  background: var(--bg-inset);
+}
+
 .feature-nav-count {
   margin-left: auto;
   font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;

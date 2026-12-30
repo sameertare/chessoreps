@@ -315,11 +315,27 @@ export interface ExecutiveSummaryGameFinding {
   finding: string;
 }
 
+export interface ExecutiveSummaryIssueExample {
+  gameIndex: number;
+  label: string;
+  played: string;
+  best: string | null;
+  lossText: string;
+}
+
+export interface ExecutiveSummaryDetailedIssue {
+  title: string;
+  summary: string;
+  advice: string;
+  examples: ExecutiveSummaryIssueExample[];
+}
+
 export interface ExecutiveSummary {
   headline: string;
   keyFindings: string[];
   strengths: string[];
   priorityIssues: string[];
+  detailedPriorityIssues: ExecutiveSummaryDetailedIssue[];
   gameFindings: ExecutiveSummaryGameFinding[];
   resources: ExecutiveSummaryResource[];
 }
@@ -1428,22 +1444,31 @@ export function summarizeStudyAnalysis(
   }
 
   if (endAcc !== null) {
-    if (endAcc >= 85) {
+    const endMajorErrors =
+      phaseBreakdown.endgame.counts.mistake + phaseBreakdown.endgame.counts.blunder;
+    if (
+      endAcc >= 85 &&
+      phaseBreakdown.endgame.counts.blunder === 0 &&
+      phaseBreakdown.endgame.counts.mistake <= 1
+    ) {
       patterns.push({
         id: "endgame-strength",
         title: "Reliable Endgame Technique",
         severity: "strength",
         count: phaseBreakdown.endgame.movesCount,
-        description: `Endgames scored ${endAcc}% accuracy (${phaseBreakdown.endgame.acpl} ACPL) over ${phaseBreakdown.endgame.movesCount} moves.`,
+        description: `Endgames scored ${endAcc}% accuracy (${phaseBreakdown.endgame.acpl} ACPL) over ${phaseBreakdown.endgame.movesCount} moves with minimal errors.`,
         examples: phaseBreakdown.endgame.topStrengthMoments.slice(0, 3),
       });
-    } else if (phaseBreakdown.endgame.movesCount >= 4 && endAcc < 78) {
+    } else if (
+      phaseBreakdown.endgame.movesCount >= 4 &&
+      (endAcc < 78 || endMajorErrors >= 3)
+    ) {
       patterns.push({
         id: "endgame-slips",
         title: "Endgame Conversion Errors",
         severity: "weakness",
-        count: phaseBreakdown.endgame.counts.mistake + phaseBreakdown.endgame.counts.blunder,
-        description: `Endgame accuracy dips to ${endAcc}% (${phaseBreakdown.endgame.counts.mistake + phaseBreakdown.endgame.counts.blunder} major slips).`,
+        count: endMajorErrors,
+        description: `Endgames had ${endMajorErrors} major slip${endMajorErrors === 1 ? "" : "s"} (${endAcc}% accuracy, ${phaseBreakdown.endgame.acpl} ACPL).`,
         examples: phaseBreakdown.endgame.weaknesses.slice(0, 3),
       });
     }
@@ -1471,30 +1496,30 @@ export function summarizeStudyAnalysis(
   addMotifPattern(
     "Missed Check / Mate",
     "missed-checks",
-    "Missed Forcing Checks / Mates",
+    "Missed Forcing Checks or Mates",
     "weakness",
-    (cnt) => `Missed a stronger forcing check or mating continuation ${cnt} time${cnt === 1 ? "" : "s"}.`
+    (cnt) => `Overlooked a stronger forcing check or mating sequence ${cnt} time${cnt === 1 ? "" : "s"}. Check all checks first before committing to quiet moves.`
   );
   addMotifPattern(
     "Missed Capture",
     "missed-captures",
     "Missed Tactical Captures",
     "weakness",
-    (cnt) => `Passed up an available winning/equalizing capture ${cnt} time${cnt === 1 ? "" : "s"}.`
+    (cnt) => `Passed up a stronger winning or equalizing capture ${cnt} time${cnt === 1 ? "" : "s"}. Scan captures and hanging pieces on every turn before finalizing your move.`
   );
   addMotifPattern(
     "Uncastled King Safety",
     "uncastled-king",
-    "Errors Before Castling",
+    "King Safety Before Castling",
     "weakness",
-    (cnt) => `Conceded ${cnt} opening/early-middlegame error${cnt === 1 ? "" : "s"} while the king remained uncastled on the center file.`
+    (cnt) => `Made ${cnt} early mistake${cnt === 1 ? "" : "s"} before castling while the king was still in the center. Prioritize development and castling early unless tactics demand otherwise.`
   );
   addMotifPattern(
     "Dropped Winning Edge",
     "conversion-drops",
-    "Slips When Already Winning (>=70% Win)",
+    "Converting Winning Positions",
     "weakness",
-    (cnt) => `Gave back >=10% win probability from clearly winning positions ${cnt} time${cnt === 1 ? "" : "s"}.`
+    (cnt) => `Lost significant advantage (10%+ win probability) from already winning positions ${cnt} time${cnt === 1 ? "" : "s"}. Slow down once ahead to trade into clean technique and eliminate counterplay.`
   );
   addMotifPattern(
     "Theory Deviation",
@@ -1867,6 +1892,7 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
   const keyFindings: string[] = [];
   const strengths: string[] = [];
   const priorityIssues: string[] = [];
+  const detailedPriorityIssues: ExecutiveSummaryDetailedIssue[] = [];
 
   if (strongestPhase) {
     strengths.push(
@@ -1882,6 +1908,18 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
       opponentByGame.set(row.gameIndex, row.opponentName);
     }
   }
+
+  const toIssueExample = (m: PhaseMoment): ExecutiveSummaryIssueExample => {
+    const opp = opponentByGame.get(m.gameIndex);
+    const mv = `${m.color === "w" ? `${m.moveNum}.` : `${m.moveNum}...`}${m.san}`;
+    return {
+      gameIndex: m.gameIndex,
+      label: `G${m.gameIndex + 1}${opp ? ` vs ${opp}` : ""}`,
+      played: mv,
+      best: m.bestMoveSan && m.bestMoveSan !== m.san ? m.bestMoveSan : null,
+      lossText: `−${m.winLoss.toFixed(1)}% (${m.cpLoss} cp)`,
+    };
+  };
 
   const formatMomentRef = (m: PhaseMoment, includeBest = true): string => {
     const mv = `${m.color === "w" ? `${m.moveNum}.` : `${m.moveNum}...`}${m.san}`;
@@ -1902,6 +1940,23 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     priorityIssues.push(
       `Weakest phase: ${weakestPhase.label} (${weakestPhase.data.accuracy}% acc, ${weakestPhase.data.acpl} ACPL, ${errCount} mistakes/blunders).${refsSuffix}`
     );
+    detailedPriorityIssues.push({
+      title:
+        (weakestPhase.data.accuracy ?? 0) >= 90
+          ? `${weakestPhase.label} Mistakes to Review (${weakestPhase.data.accuracy}% accuracy, ${weakestPhase.data.acpl} cp avg loss)`
+          : `${weakestPhase.label} Precision (${weakestPhase.data.accuracy}% accuracy, ${weakestPhase.data.acpl} cp avg loss)`,
+      summary:
+        (weakestPhase.data.accuracy ?? 0) >= 90
+          ? `Overall ${weakestPhase.label.toLowerCase()} play was accurate (${weakestPhase.data.accuracy}%), though ${errCount} specific mistake${errCount === 1 ? "" : "s"}/blunder${errCount === 1 ? "" : "s"} stood out to review.`
+          : `Your ${weakestPhase.label.toLowerCase()} had the most evaluation loss across these games, with ${weakestPhase.data.counts.blunder} blunder${weakestPhase.data.counts.blunder === 1 ? "" : "s"} and ${weakestPhase.data.counts.mistake} mistake${weakestPhase.data.counts.mistake === 1 ? "" : "s"} (${errCount} major errors total).`,
+      advice:
+        weakestPhase.key === "opening"
+          ? "Review your first 8–10 moves and check where your piece development or king safety lagged."
+          : weakestPhase.key === "middlegame"
+            ? "Before committing to a plan, run a quick blunder check: opponent's checks, captures, and threats."
+            : "Drill core endgame conversions and focus on king activity and avoiding hasty pawn pushes.",
+      examples: weakestPhase.data.weaknesses.slice(0, 4).map(toIssueExample),
+    });
     keyFindings.push(
       `${weakestPhase.label} had the biggest accuracy leak at ${weakestPhase.data.accuracy}% (${weakestPhase.data.counts.blunder} blunders, ${weakestPhase.data.counts.mistake} mistakes).${refsSuffix}`
     );
@@ -1914,6 +1969,12 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     priorityIssues.push(
       `${strongestPhase.label}: ${strongestPhase.data.counts.blunder} blunders and ${strongestPhase.data.counts.mistake} mistakes to review.${refsSuffix}`
     );
+    detailedPriorityIssues.push({
+      title: `${strongestPhase.label} Errors to Review`,
+      summary: `${strongestPhase.data.counts.blunder} blunder${strongestPhase.data.counts.blunder === 1 ? "" : "s"} and ${strongestPhase.data.counts.mistake} mistake${strongestPhase.data.counts.mistake === 1 ? "" : "s"} occurred during the ${strongestPhase.label.toLowerCase()}.`,
+      advice: "Replay these critical moments and compare your candidate move against Stockfish's recommendation.",
+      examples: strongestPhase.data.weaknesses.slice(0, 4).map(toIssueExample),
+    });
   }
 
   if (report.openingStats.length > 0) {
@@ -1937,6 +1998,12 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
       priorityIssues.push(
         `Needs opening review: ${worstOp.opening} (${worstOp.accuracy}% opening acc, ${worstOp.mistakesAndBlunders} mistakes/blunders)${gRefs ? ` [${gRefs}]` : ""}.`
       );
+      detailedPriorityIssues.push({
+        title: `Opening Review: ${worstOp.opening}`,
+        summary: `Scored ${worstOp.accuracy}% opening accuracy with ${worstOp.mistakesAndBlunders} mistake${worstOp.mistakesAndBlunders === 1 ? "" : "s"}/blunder${worstOp.mistakesAndBlunders === 1 ? "" : "s"} across ${worstOp.gamesCount} game${worstOp.gamesCount === 1 ? "" : "s"} (${gRefs}).`,
+        advice: "Add the key response line into your repertoire drills and review the first tactical mistake in this opening.",
+        examples: [],
+      });
     }
   }
 
@@ -1957,6 +2024,21 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
       strengths.push(line);
     } else if (pat.severity === "weakness") {
       priorityIssues.push(line);
+      detailedPriorityIssues.push({
+        title: `${pat.title} (${pat.count}x)`,
+        summary: pat.description,
+        advice:
+          pat.id === "conversion-drops"
+            ? "Once you reach a winning edge (+3 or better), prioritize simple consolidating moves and denying counterplay over risky tactics."
+            : pat.id === "missed-captures"
+              ? "Pause on every move to list all legal checks and captures for both sides before picking a quiet move."
+              : pat.id === "missed-checks"
+                ? "Forcing checks often win material or force concessions — always calculate checks first."
+                : pat.id === "uncastled-king"
+                  ? "Get the king off the center files early, especially when the center pawns start opening up."
+                  : "Review each example below in Move Review to internalize the stronger tactical or positional reply.",
+        examples: pat.examples.map(toIssueExample),
+      });
     }
   }
 
@@ -2040,6 +2122,7 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     keyFindings,
     strengths,
     priorityIssues,
+    detailedPriorityIssues,
     gameFindings,
     resources,
   };

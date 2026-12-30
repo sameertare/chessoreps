@@ -41,6 +41,7 @@ import {
 import type { RepertoireTreeNode } from "@/components/RepertoireTreePanel";
 import type { CustomSparPosition } from "@/components/MaiaSparBoard";
 import MiniBoard from "@/components/MiniBoard";
+import GamesReportTable from "@/components/GamesReportTable";
 import {
   classifyThinkingError,
   recordThinkingError,
@@ -3002,6 +3003,22 @@ export default function GameAnalysisPanel({
       )}
 
       {/* Executive Summary at the end of the analysis */}
+      {analyzedGames.length > 0 && (
+        <GamesReportTable
+          analyzedGames={analyzedGames}
+          focusMode={focusMode}
+          onSelectGame={(idx) => {
+            const pos = analyzedGames.findIndex((g) => g.index === idx);
+            if (pos >= 0) {
+              setActiveGameIdx(pos);
+              setSelectedIdx(0);
+              setReportTab("board");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+          }}
+        />
+      )}
+
       {studyReport && executiveSummary && (
         <div
           className="surface-card"
@@ -3079,16 +3096,52 @@ export default function GameAnalysisPanel({
               )}
             </div>
 
-            <div className="engine-subcard" style={{ gap: "6px" }}>
+            <div className="engine-subcard" style={{ gap: "8px" }}>
               <strong style={{ fontSize: "0.84rem", color: "var(--bad)" }}>
                 Priority Issues to Fix
               </strong>
-              {executiveSummary.priorityIssues.length > 0 ? (
-                <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8rem", color: "var(--text-soft)", display: "grid", gap: "4px", lineHeight: 1.45 }}>
-                  {executiveSummary.priorityIssues.map((issue, idx) => (
-                    <li key={idx}>{issue}</li>
+              {executiveSummary.detailedPriorityIssues.length > 0 ? (
+                <div style={{ display: "grid", gap: "8px" }}>
+                  {executiveSummary.detailedPriorityIssues.map((issue, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: "9px 11px",
+                        borderRadius: "8px",
+                        background: "var(--bg-elevated)",
+                        border: "1px solid var(--border)",
+                        display: "grid",
+                        gap: "5px",
+                      }}
+                    >
+                      <strong style={{ fontSize: "0.82rem" }}>{issue.title}</strong>
+                      <div style={{ fontSize: "0.78rem", color: "var(--text-soft)", lineHeight: 1.45 }}>
+                        {issue.summary}
+                      </div>
+                      <div style={{ fontSize: "0.76rem", color: "var(--muted)", lineHeight: 1.4 }}>
+                        <strong>Next step:</strong> {issue.advice}
+                      </div>
+                      {issue.examples.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "2px" }}>
+                          {issue.examples.map((ex, eIdx) => (
+                            <span
+                              key={eIdx}
+                              className="badge mono"
+                              style={{ fontSize: "0.7rem", fontWeight: 500, gap: "4px" }}
+                            >
+                              <strong>{ex.label}</strong>
+                              <span>{ex.played}</span>
+                              {ex.best && (
+                                <span style={{ color: "var(--good)" }}>→ {ex.best}</span>
+                              )}
+                              <span style={{ color: "var(--muted)" }}>{ex.lossText}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   ))}
-                </ul>
+                </div>
               ) : (
                 <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
                   No major recurring issues detected across these games.

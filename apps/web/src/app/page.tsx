@@ -8,6 +8,7 @@ import MaiaSparBoard, { type CustomSparPosition } from "@/components/MaiaSparBoa
 import AnalyticsPanel from "@/components/AnalyticsPanel";
 import GameAnalysisPanel from "@/components/GameAnalysisPanel";
 import LiveWatchPanel from "@/components/LiveWatchPanel";
+import CoachChatDrawer from "@/components/CoachChatDrawer";
 import ExternalImportPanel from "@/components/ExternalImportPanel";
 import RepertoireBuilderPanel from "@/components/RepertoireBuilderPanel";
 import DailyPlanCard from "@/components/DailyPlanCard";
@@ -708,12 +709,13 @@ export default function HomePage() {
 
       <div
         className={`layout-root ${
-          viewTab === "home" || viewTab === "builder" || viewTab === "analysis" || viewTab === "import" || viewTab === "swiss" || viewTab === "uscf"
+          viewTab === "home" || viewTab === "builder" || viewTab === "analysis" || viewTab === "live" || viewTab === "import" || viewTab === "swiss" || viewTab === "uscf"
             ? "full-stage"
             : "has-rep-rail"
         }`}
       >
         <nav className="feature-nav" aria-label="Workspace features">
+            <div className="nav-group-label">Train</div>
             <button
               type="button"
               className={`feature-nav-btn ${viewTab === "home" ? "active" : ""}`}
@@ -737,22 +739,22 @@ export default function HomePage() {
 
             <button
               type="button"
-              className={`feature-nav-btn ${viewTab === "builder" ? "active" : ""}`}
-              onClick={() => setViewTab("builder")}
-              title="Build an interactive opening tree from Lichess, Chess.com, or both and export .tree"
-            >
-              <span>🌳</span>
-              <span>Repertoire Builder</span>
-            </button>
-
-            <button
-              type="button"
               className={`feature-nav-btn ${viewTab === "spar" ? "active" : ""}`}
               onClick={() => setViewTab("spar")}
               title="Live 1100–1900 Elo Maia-2 sparring"
             >
               <span>⚡</span>
               <span>Spar vs Maia-2</span>
+            </button>
+
+            <button
+              type="button"
+              className={`feature-nav-btn ${viewTab === "builder" ? "active" : ""}`}
+              onClick={() => setViewTab("builder")}
+              title="Build an interactive opening tree from Lichess, Chess.com, or both and export .tree"
+            >
+              <span>🌳</span>
+              <span>Repertoire Builder</span>
             </button>
 
             <button
@@ -765,6 +767,7 @@ export default function HomePage() {
               <span>Repertoire Lines</span>
             </button>
 
+            <div className="nav-group-label">Analyze</div>
             <button
               type="button"
               className={`feature-nav-btn ${viewTab === "analysis" ? "active" : ""}`}
@@ -795,11 +798,12 @@ export default function HomePage() {
               <span>Insights</span>
             </button>
 
+            <div className="nav-group-label">Tools</div>
             <button
               type="button"
               className={`feature-nav-btn ${viewTab === "swiss" ? "active" : ""}`}
               onClick={() => setViewTab("swiss")}
-              title="Swiss & Accelerated Swiss round pairings with website header & bye parsing"
+              title="Swiss, Accelerated Swiss & Quads round pairings with CSV roster upload"
             >
               <span>🏆</span>
               <span>Pairings</span>
@@ -809,7 +813,7 @@ export default function HomePage() {
               type="button"
               className={`feature-nav-btn ${viewTab === "uscf" ? "active" : ""}`}
               onClick={() => setViewTab("uscf")}
-              title="USCF Rating Estimator using official US Chess formulas & bonus rules"
+              title="USCF & FIDE Standard Rating Estimator"
             >
               <span>📈</span>
               <span>Rating Estimator</span>
@@ -1384,6 +1388,7 @@ export default function HomePage() {
           )}
         </section>
       </div>
+      <CoachChatDrawer activeTab={viewTab} />
     </main>
   );
 }
