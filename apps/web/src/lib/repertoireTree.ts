@@ -1,3 +1,4 @@
+import { cleanCastlingFen } from "./chessTensor";
 import { parseMultiGamePgn } from "./gameAnalysis";
 
 export type TreeSideFilter = "both" | "white" | "black";
@@ -64,7 +65,7 @@ const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const START_NORM_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
 
 function normFen4(fen: string): string {
-  return fen.trim().split(/\s+/).slice(0, 4).join(" ");
+  return cleanCastlingFen(fen).trim().split(/\s+/).slice(0, 4).join(" ");
 }
 
 function outcomeForSide(
@@ -176,6 +177,8 @@ export function buildInteractiveTreeFromPgn(
     else blackGames += 1;
 
     const limit = Math.min(plies.length, maxPly);
+    const seenPositions = new Set<string>();
+    const seenMoves = new Set<string>();
     for (let i = 0; i < limit; i += 1) {
       const ply = plies[i];
       const key = normFen4(ply.fenBefore);
@@ -195,11 +198,14 @@ export function buildInteractiveTreeFromPgn(
         rawPositions.set(key, pos);
       }
 
-      pos.totalGames += 1;
-      pos.gameIds.push(gameId);
-      if (outcome === "win") pos.wins += 1;
-      else if (outcome === "draw") pos.draws += 1;
-      else if (outcome === "loss") pos.losses += 1;
+      if (!seenPositions.has(key)) {
+        seenPositions.add(key);
+        pos.totalGames += 1;
+        pos.gameIds.push(gameId);
+        if (outcome === "win") pos.wins += 1;
+        else if (outcome === "draw") pos.draws += 1;
+        else if (outcome === "loss") pos.losses += 1;
+      }
 
       let mv = pos.moves.get(ply.uci);
       if (!mv) {
@@ -216,10 +222,14 @@ export function buildInteractiveTreeFromPgn(
         };
         pos.moves.set(ply.uci, mv);
       }
-      mv.games += 1;
-      if (outcome === "win") mv.wins += 1;
-      else if (outcome === "draw") mv.draws += 1;
-      else if (outcome === "loss") mv.losses += 1;
+      const moveKey = `${key}|${ply.uci}`;
+      if (!seenMoves.has(moveKey)) {
+        seenMoves.add(moveKey);
+        mv.games += 1;
+        if (outcome === "win") mv.wins += 1;
+        else if (outcome === "draw") mv.draws += 1;
+        else if (outcome === "loss") mv.losses += 1;
+      }
       if (!mv.opening && opening) mv.opening = opening;
     }
   }

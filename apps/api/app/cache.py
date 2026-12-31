@@ -7,9 +7,17 @@ from urllib.parse import urlparse
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 
-def _parse_redis_url(url: str) -> tuple[str, int]:
+def _parse_redis_url(url: str) -> tuple[str, int, bool, str | None, str | None, int]:
     parsed = urlparse(url)
-    return (parsed.hostname or "localhost", parsed.port or 6379)
+    use_ssl = parsed.scheme == "rediss"
+    host = parsed.hostname or "localhost"
+    port = parsed.port or 6379
+    username = parsed.username
+    password = parsed.password
+    db_index = 0
+    if parsed.path and parsed.path.lstrip("/").isdigit():
+        db_index = int(parsed.path.lstrip("/"))
+    return (host, port, use_ssl, username, password, db_index)
 
 
 def _encode_resp_command(*parts: str) -> bytes:
@@ -51,13 +59,22 @@ async def _read_resp_reply(reader: asyncio.StreamReader) -> Any:
 
 
 async def _run_redis_cmd(*parts: str, timeout: float = 1.5) -> Any:
-    host, port = _parse_redis_url(REDIS_URL)
+    host, port, use_ssl, username, password, db_index = _parse_redis_url(REDIS_URL)
     reader, writer = await asyncio.wait_for(
-        asyncio.open_connection(host, port), timeout=timeout
+        asyncio.open_connection(host, port, ssl=use_ssl), timeout=timeout
     )
     try:
+        if password:
+            auth_parts = ("AUTH", username, password) if username else ("AUTH", password)
+            writer.write(_encode_resp_command(*auth_parts))
+            await asyncio.wait_for(writer.drain(), timeout=timeout)
+            await asyncio.wait_for(_read_resp_reply(reader), timeout=timeout)
+        if db_index > 0:
+            writer.write(_encode_resp_command("SELECT", str(db_index)))
+            await asyncio.wait_for(writer.drain(), timeout=timeout)
+            await asyncio.wait_for(_read_resp_reply(reader), timeout=timeout)
         writer.write(_encode_resp_command(*parts))
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), timeout=timeout)
         return await asyncio.wait_for(_read_resp_reply(reader), timeout=timeout)
     finally:
         writer.close()

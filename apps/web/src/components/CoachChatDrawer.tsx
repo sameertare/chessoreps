@@ -36,6 +36,15 @@ export default function CoachChatDrawer({ activeTab }: CoachChatDrawerProps) {
     }
   }, [messages, open, loading]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   const sendMessage = async (textOverride?: string) => {
     const q = (textOverride ?? input).trim();
     if (!q || loading) return;

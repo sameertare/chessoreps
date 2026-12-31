@@ -74,10 +74,12 @@ async def _apply_migrations() -> None:
         return
     sql_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
     async with get_conn() as conn:
-        for sql_file in sql_files:
-            sql_text = sql_file.read_text(encoding="utf-8")
-            if sql_text.strip():
-                await conn.execute(sql_text)
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(7281946501)")
+            for sql_file in sql_files:
+                sql_text = sql_file.read_text(encoding="utf-8")
+                if sql_text.strip():
+                    await conn.execute(sql_text)
 
 
 @asynccontextmanager
@@ -201,8 +203,9 @@ async def _ensure_missing_embeddings(
         missing = await cur.fetchall()
         if not missing:
             return 0
-        embeddings = compute_structure_embeddings_batch(
-            [row["normalized_fen"] for row in missing]
+        embeddings = await asyncio.to_thread(
+            compute_structure_embeddings_batch,
+            [row["normalized_fen"] for row in missing],
         )
         params = [
             (format_pgvector(vec), row["id"])
@@ -228,7 +231,9 @@ async def _query_similar_positions(
 ) -> list[dict]:
     """Return structurally similar positions via pgvector cosine distance."""
     await _ensure_missing_embeddings(conn, user_id)
-    target_vec = format_pgvector(compute_structure_embedding(target_fen))
+    target_vec = format_pgvector(
+        await asyncio.to_thread(compute_structure_embedding, target_fen)
+    )
     async with conn.cursor() as cur:
         if node_id is not None:
             await cur.execute(
@@ -310,18 +315,18 @@ async def register_user(req: AuthCredentialsRequest) -> dict:
     async with get_conn() as conn:
         async with conn.transaction():
             async with conn.cursor() as cur:
-                await cur.execute("SELECT id FROM users WHERE username = %s", (username,))
-                if await cur.fetchone() is not None:
-                    raise HTTPException(status_code=409, detail="Username already exists.")
                 await cur.execute(
                     """
                     INSERT INTO users (username, password_hash)
                     VALUES (%s, %s)
+                    ON CONFLICT (username) DO NOTHING
                     RETURNING id, username
                     """,
                     (username, pw_hash),
                 )
                 row = await cur.fetchone()
+                if row is None:
+                    raise HTTPException(status_code=409, detail="Username already exists.")
 
     token = create_access_token(row["id"], row["username"])
     return {
@@ -379,7 +384,7 @@ class ExternalGamesTreeRequest(BaseModel):
     lichess_username: str | None = None
     chesscom_username: str | None = None
     side: Literal["white", "black", "both"] = "white"
-    limit: int | None = Field(default=100, ge=1, le=5000)
+    limit: int = Field(default=100, ge=1, le=5000)
     since_date: str | None = None
     time_controls: list[TimeControl] | None = None
     max_ply: int = Field(default=24, ge=0, le=200)
@@ -440,8 +445,9 @@ async def _insert_repertoire_group(
     repertoire_id = rep_row["id"]
     group_cards = 0
 
-    edge_embeddings = compute_structure_embeddings_batch(
-        [edge.normalized_fen for edge in edges]
+    edge_embeddings = await asyncio.to_thread(
+        compute_structure_embeddings_batch,
+        [edge.normalized_fen for edge in edges],
     )
     for edge, vec in zip(edges, edge_embeddings):
         embedding_literal = format_pgvector(vec)
@@ -669,7 +675,10 @@ async def import_repertoire(
     effective_user = _effective_user_id(auth_user_id, user_id)
     raw_pgn = ""
     if file is not None:
-        raw_bytes = await file.read()
+        max_upload_bytes = 15 * 1024 * 1024
+        raw_bytes = await file.read(max_upload_bytes + 1)
+        if len(raw_bytes) > max_upload_bytes:
+            raise HTTPException(status_code=413, detail="Uploaded PGN file exceeds 15 MB limit.")
         raw_pgn = raw_bytes.decode("utf-8", errors="replace")
     elif pgn_text is not None:
         raw_pgn = pgn_text
@@ -984,7 +993,8 @@ async def explain_move_coaching(
                         stockfish_eval_cp=req.stockfish_eval_cp,
                         stockfish_pv=req.stockfish_pv,
                     )
-                    coaching = maybe_enhance_with_llm(
+                    coaching = await asyncio.to_thread(
+                        maybe_enhance_with_llm,
                         base_coaching=base,
                         parent_fen=parent_fen,
                         expected_move_san=node["move_san"],
@@ -1122,7 +1132,8 @@ async def explain_arbitrary_position(
                         stockfish_eval_cp=req.stockfish_eval_cp,
                         stockfish_pv_san=req.stockfish_pv_san,
                     )
-                    coaching = maybe_enhance_with_llm(
+                    coaching = await asyncio.to_thread(
+                        maybe_enhance_with_llm,
                         base_coaching=base,
                         parent_fen=req.fen_before,
                         expected_move_san=req.best_move_san or req.played_move_san,
@@ -1337,7 +1348,9 @@ async def add_repertoire_node(
                     if req.theory_comment and req.theory_comment.strip()
                     else None
                 )
-                embedding_literal = format_pgvector(compute_structure_embedding(child_norm))
+                embedding_literal = format_pgvector(
+                    await asyncio.to_thread(compute_structure_embedding, child_norm)
+                )
 
                 await cur.execute(
                     """
@@ -1450,8 +1463,9 @@ async def import_line_into_repertoire(
                         }
                     )
 
-                embeddings = compute_structure_embeddings_batch(
-                    [s["child_norm"] for s in parsed_steps]
+                embeddings = await asyncio.to_thread(
+                    compute_structure_embeddings_batch,
+                    [s["child_norm"] for s in parsed_steps],
                 )
                 cards_created = 0
                 last_node_id = None

@@ -18,12 +18,21 @@ interface StoredPlanState {
 
 const STORAGE_KEY = "firstmove.dailyPlan.v1";
 
+function localDateIso(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localDateIso(0);
 }
 
 function yesterdayIso(): string {
-  return new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  return localDateIso(-1);
 }
 
 const PLAN_TARGETS: Record<15 | 30 | 45, { drills: number; reviews: number; spars: number }> = {

@@ -379,10 +379,9 @@ export function splitPgnGames(pgnText: string): string[] {
     const trimmed = line.trim();
     const isEventTag = /^\[Event\s+"/.test(trimmed);
     const isTopLevelTag =
-      (braceDepth === 0 &&
-        parenDepth === 0 &&
-        /^\[[A-Za-z0-9_]+\s+"/.test(trimmed)) ||
-      (hasMovetext && isEventTag);
+      braceDepth === 0 &&
+      parenDepth === 0 &&
+      (/^\[[A-Za-z0-9_]+\s+"/.test(trimmed) || (hasMovetext && isEventTag));
 
     if (isTopLevelTag && hasMovetext && currentLines.length > 0) {
       const chunk = currentLines.join("\n").trim();
@@ -567,8 +566,13 @@ export function parseSingleGamePgn(pgnChunk: string): ParsedGame {
   }
 
   const headers = extractHeadersMap(chess, trimmed);
+  const startParts = verboseMoves[0].before.split(/\s+/);
+  const startTurn = startParts[1] === "b" ? 1 : 0;
+  const startFullMove = Math.max(1, Number.parseInt(startParts[5] ?? "1", 10) || 1);
+  const basePly = (startFullMove - 1) * 2 + startTurn;
+
   const plies: ParsedGamePly[] = verboseMoves.map((m, idx) => {
-    const ply = idx + 1;
+    const ply = basePly + idx + 1;
     return {
       ply,
       moveNum: Math.ceil(ply / 2),
@@ -1041,6 +1045,7 @@ export function summarizeStudyAnalysis(
 
   const motifExamples = new Map<string, PhaseMoment[]>();
   const allCandidateWeakMoments: PhaseMoment[] = [];
+  let includedGamesCount = 0;
 
   for (const g of games) {
     const openingName = g.headers.Opening ?? g.headers.ChapterName ?? g.headers.Event ?? "Unspecified Opening";
@@ -1067,6 +1072,7 @@ export function summarizeStudyAnalysis(
     ) {
       continue;
     }
+    includedGamesCount += 1;
     const opponentName =
       playerSide === "w"
         ? blackName
@@ -1567,7 +1573,7 @@ export function summarizeStudyAnalysis(
   }
 
   return {
-    totalGames: games.length,
+    totalGames: includedGamesCount,
     totalMovesEvaluated: allWinLosses.length,
     overallAccuracy: allWinLosses.length > 0 ? computeAccuracyFromWinLosses(allWinLosses) : null,
     overallAcpl: avg(allCpLosses),

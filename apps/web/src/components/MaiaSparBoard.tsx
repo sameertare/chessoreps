@@ -71,10 +71,10 @@ function uciToKeys(uci: string): [Key, Key] {
 
 function pickMaiaMove(
   predictions: MaiaMovePrediction[],
-  mode: "weighted" | "top"
+  mode: "book" | "weighted" | "top"
 ): MaiaMovePrediction | null {
   if (predictions.length === 0) return null;
-  if (mode === "top" || predictions.length === 1) return predictions[0];
+  if (mode === "top" || mode === "book" || predictions.length === 1) return predictions[0];
   const topThree = predictions.slice(0, 3);
   const total = topThree.reduce((s, p) => s + p.probability, 0);
   if (total <= 0) return topThree[0];
@@ -104,7 +104,7 @@ export default function MaiaSparBoard({
   const pendingMaiaFenRef = useRef<string | null>(null);
 
   const [elo, setElo] = useState<MaiaEloBucket>(1500);
-  const [replyStyle, setReplyStyle] = useState<"weighted" | "top">("weighted");
+  const [replyStyle, setReplyStyle] = useState<"book" | "weighted" | "top">("book");
   const storageKey = `firstmove.spar.session.${repertoireId}.${customPosition?.id ?? "book"}`;
   const [engineStatus, setEngineStatus] = useState<EngineStatus>({
     stockfish: "idle",
@@ -123,6 +123,7 @@ export default function MaiaSparBoard({
   const [rawSfEval, setRawSfEval] = useState<StockfishEval | null>(null);
   const [gameEpoch, setGameEpoch] = useState(0);
   const prevRepIdRef = useRef<string>(repertoireId);
+  const loadedKeyRef = useRef<string | null>(null);
 
   const edgesByParent = useMemo(() => {
     const map = new Map<string, RepertoireTreeNode[]>();
@@ -406,7 +407,7 @@ export default function MaiaSparBoard({
 
   // Persist in-progress sparring session (moves, Elo, reply style) across refreshes
   useEffect(() => {
-    if (history.length === 0) return;
+    if (loadedKeyRef.current !== storageKey || history.length === 0) return;
     try {
       localStorage.setItem(
         storageKey,
@@ -443,12 +444,12 @@ export default function MaiaSparBoard({
           const saved = JSON.parse(raw) as {
             history?: SparMoveEntry[];
             elo?: MaiaEloBucket;
-            replyStyle?: "weighted" | "top";
+            replyStyle?: "book" | "weighted" | "top";
           };
           if (saved.elo && MAIA_ELO_BUCKETS.includes(saved.elo)) {
             setElo(saved.elo);
           }
-          if (saved.replyStyle === "weighted" || saved.replyStyle === "top") {
+          if (saved.replyStyle === "book" || saved.replyStyle === "weighted" || saved.replyStyle === "top") {
             setReplyStyle(saved.replyStyle);
           }
           if (Array.isArray(saved.history) && saved.history.length > 0) {
@@ -533,14 +534,15 @@ export default function MaiaSparBoard({
       });
     }
     setGameEpoch((n) => n + 1);
+    loadedKeyRef.current = storageKey;
 
     return () => {
       cg.destroy();
       cgRef.current = null;
     };
-  }, [customPosition, repertoireId, side]);
+  }, [customPosition, repertoireId, side, storageKey]);
 
-  // Trigger Maia-2 whenever it's the opponent's turn
+  // Trigger opponent reply whenever it's the opponent's turn
   useEffect(() => {
     const chess = chessRef.current;
     if (chess.isGameOver()) {
@@ -560,11 +562,60 @@ export default function MaiaSparBoard({
       return;
     }
 
-    if (
-      engineStatus.maia === "ready" &&
-      maiaWorkerRef.current &&
-      chess.turn() !== userTurnCode
-    ) {
+    if (chess.turn() === userTurnCode) return;
+
+    // Wait briefly if the repertoire book is still loading so we don't fire a random move before book arrives
+    if (replyStyle === "book" && loadingTree) return;
+
+    // Follow the imported PGN repertoire line first when in "book" mode
+    const parentNorm = normalizeFen4(chess.fen());
+    const bookReplies = (edgesByParent.get(parentNorm) ?? []).filter((n) => !n.is_user_move);
+    if (replyStyle === "book" && bookReplies.length > 0) {
+      const chosenBook =
+        bookReplies[Math.floor(Math.random() * bookReplies.length)] ?? bookReplies[0];
+      const timer = window.setTimeout(() => {
+        const liveChess = chessRef.current;
+        if (liveChess.isGameOver() || liveChess.turn() === userTurnCode) return;
+        if (normalizeFen4(liveChess.fen()) !== parentNorm) return;
+
+        const moveNum = Number(liveChess.fen().split(/\s+/)[5] ?? "1") || 1;
+        let moveObj;
+        try {
+          moveObj = liveChess.move({
+            from: chosenBook.move_uci.slice(0, 2) as Square,
+            to: chosenBook.move_uci.slice(2, 4) as Square,
+            promotion: chosenBook.move_uci.length > 4 ? chosenBook.move_uci[4] : undefined,
+          });
+        } catch {
+          return;
+        }
+        if (!moveObj) return;
+
+        pendingMaiaFenRef.current = null;
+        setBanner({
+          kind: "book",
+          text: `Book move: ${moveObj.san}${bookReplies.length > 1 ? ` (1 of ${bookReplies.length} lines)` : ""}`,
+          detail: chosenBook.theory_comment,
+        });
+        setHistory((prev) => [
+          ...prev,
+          {
+            ply: prev.length + 1,
+            moveNum,
+            color: moveObj.color,
+            san: moveObj.san,
+            uci: chosenBook.move_uci,
+            by: "maia",
+            status: "book",
+            note: chosenBook.theory_comment ?? null,
+          },
+        ]);
+        syncBoard(chosenBook.move_uci);
+      }, 280);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (engineStatus.maia === "ready" && maiaWorkerRef.current) {
       const currentFen = chess.fen();
       pendingMaiaFenRef.current = currentFen;
       const legalMoves = chess.moves({ verbose: true }).map((m) => ({
@@ -580,7 +631,7 @@ export default function MaiaSparBoard({
         });
       }
     }
-  }, [elo, engineStatus.maia, fen, userTurnCode, gameEpoch]);
+  }, [edgesByParent, elo, engineStatus.maia, fen, gameEpoch, loadingTree, replyStyle, syncBoard, userTurnCode]);
 
   const handleUndo = () => {
     const chess = chessRef.current;
@@ -671,11 +722,13 @@ export default function MaiaSparBoard({
             <select
               className="select-input"
               value={replyStyle}
-              onChange={(e) => setReplyStyle(e.target.value as "weighted" | "top")}
+              onChange={(e) => setReplyStyle(e.target.value as "book" | "weighted" | "top")}
               style={{ width: "auto", padding: "4px 8px", fontSize: "0.78rem" }}
+              title="Opponent move selection mode"
             >
-              <option value="weighted">Varied Top-3</option>
-              <option value="top">Top Human Move</option>
+              <option value="book">Follow PGN Book → Maia-2</option>
+              <option value="top">Top Human Move (Maia-2)</option>
+              <option value="weighted">Varied Top-3 (Maia-2)</option>
             </select>
           </div>
         </div>

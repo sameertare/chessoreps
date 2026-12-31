@@ -247,12 +247,19 @@ export default function RepertoireBuilderPanel({
     return map;
   }, [tree, currentNode]);
 
+  const prevSideRef = useRef<TreeSideFilter>(side);
   useEffect(() => {
     if (!rawGamesPgn) return;
+    const sideChanged = prevSideRef.current !== side;
+    prevSideRef.current = side;
     try {
       const names = [lichessUser, chesscomUser].filter(Boolean);
       const rebuilt = buildInteractiveTreeFromPgn(rawGamesPgn, names, side, 20);
       setTree(rebuilt);
+      if (sideChanged) {
+        setPath([]);
+        setCursor(0);
+      }
     } catch {
       // Keep current tree on parse issue
     }

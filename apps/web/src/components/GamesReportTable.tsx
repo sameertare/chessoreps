@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatStockfishScore } from "@/lib/engines";
 import {
   computeAccuracyFromWinLosses,
@@ -225,7 +225,7 @@ function downloadGamePgn(game: AnalyzedGameRecord) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function classificationColor(cls: string): string {
@@ -236,6 +236,9 @@ function classificationColor(cls: string): string {
   return "var(--muted)";
 }
 
+const TABLE_GRID_COLS =
+  "92px minmax(120px, 1.2fr) 68px minmax(120px, 1.2fr) minmax(110px, 1fr) 74px 104px 66px";
+
 export default function GamesReportTable({
   analyzedGames,
   focusMode,
@@ -244,6 +247,12 @@ export default function GamesReportTable({
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(() =>
     analyzedGames.length > 0 ? new Set([analyzedGames[0].index]) : new Set()
   );
+
+  const gamesKey = analyzedGames.map((g) => `${g.index}:${g.title}`).join("|");
+  useEffect(() => {
+    setExpandedIndices(analyzedGames.length > 0 ? new Set([analyzedGames[0].index]) : new Set());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gamesKey]);
 
   const toggleExpanded = (idx: number) => {
     setExpandedIndices((prev) => {
@@ -423,17 +432,30 @@ export default function GamesReportTable({
       </div>
 
       <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.82rem" }}>
+        <table style={{ width: "100%", minWidth: "780px", borderCollapse: "collapse", fontSize: "0.82rem" }}>
           <thead>
             <tr style={{ borderBottom: "1px solid var(--border)", color: "var(--muted)", textAlign: "left", fontSize: "0.72rem", letterSpacing: "0.04em" }}>
-              <th style={{ padding: "6px 8px" }}>DATE</th>
-              <th style={{ padding: "6px 8px" }}>OPPONENT</th>
-              <th style={{ padding: "6px 8px" }}>RESULT</th>
-              <th style={{ padding: "6px 8px" }}>OPENING</th>
-              <th style={{ padding: "6px 8px" }}>THEORY</th>
-              <th style={{ padding: "6px 8px" }}>ACCURACY</th>
-              <th style={{ padding: "6px 8px" }}>EVAL GRAPH</th>
-              <th style={{ padding: "6px 8px", textAlign: "right" }}></th>
+              <th colSpan={8} style={{ padding: 0 }}>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: TABLE_GRID_COLS,
+                    alignItems: "center",
+                    gap: "6px",
+                    padding: "6px 8px",
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>DATE</span>
+                  <span>OPPONENT</span>
+                  <span>RESULT</span>
+                  <span>OPENING</span>
+                  <span>THEORY</span>
+                  <span>ACCURACY</span>
+                  <span>EVAL GRAPH</span>
+                  <span />
+                </div>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -462,7 +484,7 @@ export default function GamesReportTable({
                       onClick={() => toggleExpanded(row.game.index)}
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "92px minmax(120px, 1.2fr) 68px minmax(120px, 1.2fr) minmax(110px, 1fr) 74px 104px 66px",
+                        gridTemplateColumns: TABLE_GRID_COLS,
                         alignItems: "center",
                         gap: "6px",
                         padding: "9px 8px",

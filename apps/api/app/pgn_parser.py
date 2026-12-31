@@ -102,12 +102,15 @@ def parse_pgn_to_edges(pgn_text: str, side: str) -> tuple[str | None, list[Parse
 
         raw_eco = game.headers.get("ECO")
         eco_code = raw_eco.strip()[:8] if raw_eco and raw_eco.strip() != "?" else None
-        opening_name = (
-            game.headers.get("Opening")
-            or game.headers.get("Variation")
-            or game.headers.get("Event")
+        opening_name = next(
+            (
+                v.strip()
+                for k in ("Opening", "Variation", "Event")
+                if (v := game.headers.get(k)) and v.strip() not in ("", "?")
+            ),
+            None,
         )
-        if default_title is None and opening_name and opening_name != "?":
+        if default_title is None and opening_name:
             default_title = opening_name
 
         board = game.board()
@@ -195,16 +198,15 @@ def parse_pgn_grouped(
         raw_eco = game.headers.get("ECO")
         eco_code = raw_eco.strip()[:8] if raw_eco and raw_eco.strip() != "?" else None
 
-        raw_name = (
-            game.headers.get("Opening")
-            or game.headers.get("Variation")
-            or game.headers.get("Event")
+        raw_name = next(
+            (
+                v.strip()
+                for k in ("Opening", "Variation", "Event")
+                if (v := game.headers.get(k)) and v.strip() not in ("", "?")
+            ),
+            None,
         )
-        group_title = (
-            raw_name.strip()
-            if raw_name and raw_name.strip() != "?"
-            else "Untitled Repertoire"
-        )
+        group_title = raw_name if raw_name else "Untitled Repertoire"
 
         edges_by_key = groups.setdefault(group_title, {})
         board = game.board()

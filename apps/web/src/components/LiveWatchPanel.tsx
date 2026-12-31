@@ -108,7 +108,12 @@ function buildMoveEntries(game: LichessGameJson): ParsedMoveEntry[] {
   const entries: ParsedMoveEntry[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const fenBefore = chess.fen();
-    const moved = chess.move(tokens[i]);
+    let moved;
+    try {
+      moved = chess.move(tokens[i]);
+    } catch {
+      break;
+    }
     if (!moved) break;
     entries.push({
       ply: i + 1,
@@ -142,6 +147,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
   const sfWorkerRef = useRef<Worker | null>(null);
   const activeFenRef = useRef<string>(START_FEN);
   const activeTargetRef = useRef<{ kind: "game" | "user"; value: string } | null>(null);
+  const fetchSeqRef = useRef(0);
 
   const moveEntries = useMemo(() => (game ? buildMoveEntries(game) : []), [game]);
   const statusInfo = useMemo(() => (game ? formatGameStatus(game) : null), [game]);
@@ -183,6 +189,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
   }, [moveEntries, effectivePly, game]);
 
   const fetchTarget = useCallback(async (target: { kind: "game" | "user"; value: string }, silent = false) => {
+    const seq = ++fetchSeqRef.current;
     if (!silent) {
       setLoading(true);
       setError(null);
@@ -197,6 +204,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
         headers: { Accept: "application/json" },
         cache: "no-store",
       });
+      if (seq !== fetchSeqRef.current) return;
 
       if (res.status === 404) {
         throw new Error(
@@ -210,6 +218,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
       }
 
       const data = (await res.json()) as LichessGameJson;
+      if (seq !== fetchSeqRef.current) return;
       setGame(data);
       setLastUpdated(new Date().toLocaleTimeString());
       setError(null);
@@ -218,12 +227,13 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
         setWatching(false);
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       if (!silent) {
         setError(err instanceof Error ? err.message : "Could not load Lichess game.");
         setWatching(false);
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && seq === fetchSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -242,6 +252,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
   };
 
   const handleLoadTv = async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -249,8 +260,10 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
         headers: { Accept: "application/json" },
         cache: "no-store",
       });
+      if (seq !== fetchSeqRef.current) return;
       if (!res.ok) throw new Error(`Lichess TV returned HTTP ${res.status}.`);
       const channels = (await res.json()) as Record<string, { gameId?: string }>;
+      if (seq !== fetchSeqRef.current) return;
       const topGameId =
         channels["Top Rated"]?.gameId ??
         channels.blitz?.gameId ??
@@ -264,6 +277,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
       setWatching(true);
       await fetchTarget(target, false);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load Lichess TV.");
       setLoading(false);
     }
@@ -458,7 +472,7 @@ export default function LiveWatchPanel({ isActiveTab, onAnalyzePgn }: LiveWatchP
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(340px, 410px) minmax(280px, 1fr)",
+            gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
             gap: "14px",
             alignItems: "start",
           }}

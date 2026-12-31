@@ -2,6 +2,7 @@ import atexit
 import json
 import math
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import threading
@@ -71,17 +72,30 @@ class _MaiaEncoderClient:
             cwd=str(_REPO_ROOT),
         )
         assert proc.stdout is not None
-        ready_line = proc.stdout.readline()
-        if not ready_line:
-            proc.kill()
-            raise RuntimeError("Maia-2 encoder failed to start")
-        ready = json.loads(ready_line)
-        if not ready.get("ready"):
-            proc.kill()
-            raise RuntimeError(f"Unexpected Maia-2 encoder handshake: {ready}")
+        try:
+            ready_line = proc.stdout.readline()
+            if not ready_line:
+                raise RuntimeError("Maia-2 encoder failed to start")
+            ready = json.loads(ready_line)
+            if not isinstance(ready, dict) or not ready.get("ready"):
+                raise RuntimeError(f"Unexpected Maia-2 encoder handshake: {ready}")
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except Exception:
+                pass
+            raise
 
         self._proc = proc
         return proc
+
+    def _readline_with_timeout(self, proc: subprocess.Popen[str], timeout: float = 30.0) -> str:
+        assert proc.stdout is not None
+        ready, _, _ = select.select([proc.stdout], [], [], timeout)
+        if not ready:
+            raise TimeoutError(f"Maia-2 encoder timed out after {timeout}s")
+        return proc.stdout.readline()
 
     def encode_batch(self, fens: list[str], elo: int = 1500) -> list[list[float]]:
         if not fens:
@@ -92,17 +106,17 @@ class _MaiaEncoderClient:
             try:
                 proc.stdin.write(json.dumps({"fens": fens, "elo": elo}) + "\n")
                 proc.stdin.flush()
-                resp_line = proc.stdout.readline()
+                resp_line = self._readline_with_timeout(proc)
                 if not resp_line:
                     raise RuntimeError("Maia-2 encoder closed unexpectedly")
                 resp = json.loads(resp_line)
             except Exception:
-                self.close()
+                self._close_unlocked()
                 proc = self._ensure_started()
                 assert proc.stdin is not None and proc.stdout is not None
                 proc.stdin.write(json.dumps({"fens": fens, "elo": elo}) + "\n")
                 proc.stdin.flush()
-                resp_line = proc.stdout.readline()
+                resp_line = self._readline_with_timeout(proc)
                 if not resp_line:
                     raise RuntimeError("Maia-2 encoder closed unexpectedly on retry")
                 resp = json.loads(resp_line)
@@ -111,15 +125,23 @@ class _MaiaEncoderClient:
                 raise RuntimeError(resp["error"])
             return resp["embeddings"]
 
-    def close(self) -> None:
+    def _close_unlocked(self) -> None:
         if self._proc is not None:
+            proc = self._proc
+            self._proc = None
             try:
-                self._proc.terminate()
-                self._proc.wait(timeout=2)
+                proc.terminate()
+                proc.wait(timeout=2)
             except Exception:
-                self._proc.kill()
-            finally:
-                self._proc = None
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_unlocked()
 
 
 _encoder_client = _MaiaEncoderClient()

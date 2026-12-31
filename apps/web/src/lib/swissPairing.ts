@@ -280,9 +280,10 @@ export function parseByeRequestsCell(
       continue;
     }
 
+    const sanitizedPart = part.replace(/\b(?:0\.5|1\/2|½)\b/gi, "");
     const explicitList = [
-      ...part.matchAll(/(?:rd|rnd|round|r)?\.?\s*(\d{1,2})\s*(?:\(([^)]+)\)|:\s*([^\s,;]+)|([huf]))?/gi),
-    ].filter((m) => m[0].trim().length > 0 && !/^(?:0\.5|1\/2)$/i.test(m[0].trim()));
+      ...sanitizedPart.matchAll(/(?:rd|rnd|round|r)?\.?\s*(\d{1,2})\s*(?:\(([^)]+)\)|:\s*([^\s,;]+)|([huf]))?/gi),
+    ].filter((m) => m[0].trim().length > 0);
 
     const hasRoundToken =
       /(?:^|\b)(?:rd|rnd|round|r)\.?\s*\d{1,2}/i.test(part) ||
@@ -1041,7 +1042,7 @@ export function generateSwissPairings(
     if (acceleratedApplied && (white.virtualBonus > 0 || black.virtualBonus > 0)) {
       notes.push(
         white.virtualBonus > 0 && black.virtualBonus > 0
-          ? "Accel +1.0 Group A"
+          ? `Accel +${roundVirtualBonus.toFixed(1)} Group A`
           : "Cross-group Float"
       );
     }

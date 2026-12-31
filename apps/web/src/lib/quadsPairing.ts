@@ -95,7 +95,7 @@ function generateRoundRobinPairings(players: SwissPlayer[]): {
       const p2 = row[size - 1 - i];
       if (!p1 || !p2) continue;
 
-      const swap = (round + i) % 2 === 0;
+      const swap = i === 0 ? round % 2 === 0 : i % 2 === 1;
       const white = swap ? p2 : p1;
       const black = swap ? p1 : p2;
       pairings.push({
@@ -137,11 +137,11 @@ export function computeQuadStandings(
     const b = rows.get(pair.blackId);
     if (!w || !b) continue;
 
-    if (res === "1-0") {
+    if (res === "1-0" || res === "1-0F") {
       w.points += 1;
       w.wins += 1;
       b.losses += 1;
-    } else if (res === "0-1") {
+    } else if (res === "0-1" || res === "0-1F") {
       b.points += 1;
       b.wins += 1;
       w.losses += 1;
@@ -161,8 +161,8 @@ export function computeQuadStandings(
     const w = rows.get(pair.whiteId);
     const b = rows.get(pair.blackId);
     if (!w || !b) continue;
-    if (res === "1-0") w.sonnebornBerger += b.points;
-    else if (res === "0-1") b.sonnebornBerger += w.points;
+    if (res === "1-0" || res === "1-0F") w.sonnebornBerger += b.points;
+    else if (res === "0-1" || res === "0-1F") b.sonnebornBerger += w.points;
     else if (res === "1/2-1/2") {
       w.sonnebornBerger += b.points * 0.5;
       b.sonnebornBerger += w.points * 0.5;

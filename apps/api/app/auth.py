@@ -13,8 +13,14 @@ DEFAULT_USER_ID = UUID(int=1)
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 14  # 14 days
 
 
+_EPHEMERAL_DEV_SECRET = secrets.token_urlsafe(32)
+
+
 def _auth_secret() -> bytes:
-    secret = os.getenv("CHESSOPREPS_AUTH_SECRET") or os.getenv("GEMINI_API_KEY") or "chessopreps-local-dev-secret"
+    secret = os.getenv("CHESSOPREPS_AUTH_SECRET")
+    if not secret:
+        # Never fall back to a hardcoded string or unrelated API key.
+        secret = _EPHEMERAL_DEV_SECRET
     return secret.encode("utf-8")
 
 

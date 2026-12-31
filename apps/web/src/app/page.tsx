@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OpeningDrillBoard, { DrillCard } from "@/components/OpeningDrillBoard";
 import EngineAnalysisBar from "@/components/EngineAnalysisBar";
 import CoachingPanel from "@/components/CoachingPanel";
@@ -9,7 +9,6 @@ import AnalyticsPanel from "@/components/AnalyticsPanel";
 import GameAnalysisPanel from "@/components/GameAnalysisPanel";
 import LiveWatchPanel from "@/components/LiveWatchPanel";
 import CoachChatDrawer from "@/components/CoachChatDrawer";
-import ExternalImportPanel from "@/components/ExternalImportPanel";
 import RepertoireBuilderPanel from "@/components/RepertoireBuilderPanel";
 import DailyPlanCard from "@/components/DailyPlanCard";
 import SwissPairingsPanel from "@/components/SwissPairingsPanel";
@@ -41,13 +40,15 @@ export default function HomePage() {
   const [selectedRepId, setSelectedRepId] = useState<string | null>(null);
   const [dueCards, setDueCards] = useState<DrillCard[]>([]);
   const [loadingDue, setLoadingDue] = useState(false);
+  const dueReqSeqRef = useRef(0);
+  const treeReqSeqRef = useRef(0);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [resettingDrills, setResettingDrills] = useState(false);
   const [whiteEval, setWhiteEval] = useState<StockfishEval | null>(null);
   const [maiaElo, setMaiaElo] = useState<MaiaEloBucket>(1500);
   const [topHumanPrediction, setTopHumanPrediction] = useState<MaiaMovePrediction | null>(null);
   const [drillMode, setDrillMode] = useState<"line" | "due">("line");
-  const [viewTab, setViewTab] = useState<"home" | "drill" | "builder" | "spar" | "tree" | "import" | "analysis" | "live" | "analytics" | "swiss" | "uscf">("home");
+  const [viewTab, setViewTab] = useState<"home" | "drill" | "builder" | "spar" | "tree" | "analysis" | "live" | "analytics" | "swiss" | "uscf">("home");
   const [treeNodes, setTreeNodes] = useState<RepertoireTreeNode[]>([]);
   const [loadingTree, setLoadingTree] = useState(false);
   const [lineReplyNote, setLineReplyNote] = useState<string | null>(null);
@@ -160,19 +161,21 @@ export default function HomePage() {
       if (!res.ok) return;
       const data: RepertoireSummary[] = await res.json();
       setRepertoires(data);
-      if (data.length > 0 && (!selectedRepId || !data.some((r) => r.id === selectedRepId))) {
-        setSelectedRepId(data[0].id);
-      } else if (data.length === 0) {
-        setSelectedRepId(null);
-        setDueCards([]);
-      }
+      setSelectedRepId((prev) => {
+        if (data.length === 0) {
+          setDueCards([]);
+          return null;
+        }
+        return prev && data.some((r) => r.id === prev) ? prev : data[0].id;
+      });
     } catch {
       // Backend may not be running yet
     }
-  }, [selectedRepId]);
+  }, []);
 
   const fetchDueCards = useCallback(
     async (repertoireId: string, mode: "line" | "due" = drillMode) => {
+      const seq = ++dueReqSeqRef.current;
       setLoadingDue(true);
       setLoadedDueRepId(null);
       setLineReplyNote(null);
@@ -180,30 +183,39 @@ export default function HomePage() {
         const res = await apiFetch(
           `/api/repertoires/${repertoireId}/due?mode=${mode}`
         );
+        if (seq !== dueReqSeqRef.current) return;
         if (!res.ok) throw new Error("Failed to fetch due cards");
         const data = await res.json();
+        if (seq !== dueReqSeqRef.current) return;
         setDueCards(data.cards ?? []);
         setLoadedDueRepId(repertoireId);
       } catch (err) {
-        setStatusMessage(err instanceof Error ? err.message : "Error loading drills");
+        if (seq === dueReqSeqRef.current) {
+          setStatusMessage(err instanceof Error ? err.message : "Error loading drills");
+        }
       } finally {
-        setLoadingDue(false);
+        if (seq === dueReqSeqRef.current) setLoadingDue(false);
       }
     },
     [drillMode]
   );
 
   const fetchTree = useCallback(async (repertoireId: string) => {
+    const seq = ++treeReqSeqRef.current;
     setLoadingTree(true);
     try {
       const res = await apiFetch(`/api/repertoires/${repertoireId}/tree`);
+      if (seq !== treeReqSeqRef.current) return;
       if (!res.ok) throw new Error("Failed to load repertoire tree");
       const data = await res.json();
+      if (seq !== treeReqSeqRef.current) return;
       setTreeNodes(data.nodes ?? []);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Error loading tree");
+      if (seq === treeReqSeqRef.current) {
+        setStatusMessage(err instanceof Error ? err.message : "Error loading tree");
+      }
     } finally {
-      setLoadingTree(false);
+      if (seq === treeReqSeqRef.current) setLoadingTree(false);
     }
   }, []);
 
@@ -292,7 +304,6 @@ export default function HomePage() {
       setRepRefreshKey((k) => k + 1);
       setSelectedRepId(result.repertoire_id);
       setViewTab("drill");
-      await fetchDueCards(result.repertoire_id, drillMode);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Import error");
     } finally {
@@ -326,39 +337,39 @@ export default function HomePage() {
       if (!res.ok) throw new Error("Failed to save review");
 
       const reviewedCard = dueCards[0];
-      setDueCards((prev) => {
-        const remaining = prev.slice(1);
-        // Re-queue missed ("Again") cards shortly later in this session so they get re-drilled
-        if (rating === 1 && reviewedCard) {
-          const insertAt = Math.min(2, remaining.length);
-          const requeued = [
-            ...remaining.slice(0, insertAt),
-            reviewedCard,
-            ...remaining.slice(insertAt),
-          ];
-          setLineReplyNote(`Missed ${reviewedCard.move_san} — re-queued for another attempt`);
-          return requeued;
-        }
-        if (drillMode === "line" && reviewedCard?.opponent_replies?.length) {
-          for (const reply of reviewedCard.opponent_replies) {
-            const nextIdx = remaining.findIndex((c) =>
-              reply.due_child_node_ids.includes(c.node_id)
-            );
-            if (nextIdx !== -1) {
-              const nextCard = remaining[nextIdx];
-              const reordered = [
-                nextCard,
-                ...remaining.slice(0, nextIdx),
-                ...remaining.slice(nextIdx + 1),
-              ];
-              setLineReplyNote(`Opponent replied ${reply.move_san} — continuing line`);
-              return reordered;
-            }
+      const remaining = dueCards.slice(1);
+      let nextQueue = remaining;
+      let nextNote: string | null = null;
+
+      // Re-queue missed ("Again") cards shortly later in this session so they get re-drilled
+      if (rating === 1 && reviewedCard) {
+        const insertAt = Math.min(2, remaining.length);
+        nextQueue = [
+          ...remaining.slice(0, insertAt),
+          reviewedCard,
+          ...remaining.slice(insertAt),
+        ];
+        nextNote = `Missed ${reviewedCard.move_san} — re-queued for another attempt`;
+      } else if (drillMode === "line" && reviewedCard?.opponent_replies?.length) {
+        for (const reply of reviewedCard.opponent_replies) {
+          const nextIdx = remaining.findIndex((c) =>
+            reply.due_child_node_ids.includes(c.node_id)
+          );
+          if (nextIdx !== -1) {
+            const nextCard = remaining[nextIdx];
+            nextQueue = [
+              nextCard,
+              ...remaining.slice(0, nextIdx),
+              ...remaining.slice(nextIdx + 1),
+            ];
+            nextNote = `Opponent replied ${reply.move_san} — continuing line`;
+            break;
           }
         }
-        setLineReplyNote(null);
-        return remaining;
-      });
+      }
+
+      setDueCards(nextQueue);
+      setLineReplyNote(nextNote);
       await fetchRepertoires();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Review failed");
@@ -709,7 +720,7 @@ export default function HomePage() {
 
       <div
         className={`layout-root ${
-          viewTab === "home" || viewTab === "builder" || viewTab === "analysis" || viewTab === "live" || viewTab === "import" || viewTab === "swiss" || viewTab === "uscf"
+          viewTab === "home" || viewTab === "builder" || viewTab === "analysis" || viewTab === "live" || viewTab === "swiss" || viewTab === "uscf"
             ? "full-stage"
             : "has-rep-rail"
         }`}
@@ -1195,20 +1206,6 @@ export default function HomePage() {
             />
           </div>
 
-          <div style={{ display: viewTab === "import" ? "block" : "none" }}>
-            <ExternalImportPanel
-              onRepertoireImported={async (repId) => {
-                await fetchRepertoires();
-                setSelectedRepId(repId);
-                await fetchDueCards(repId, drillMode);
-              }}
-              onAnalyzeGame={(pgn) => {
-                setExternalAnalysisPgn({ id: Date.now(), pgn });
-                setViewTab("analysis");
-              }}
-            />
-          </div>
-
           <div style={{ display: viewTab === "analysis" ? "block" : "none" }}>
             <GameAnalysisPanel
               selectedRepId={selectedRepId}
@@ -1228,7 +1225,6 @@ export default function HomePage() {
           {viewTab === "swiss" ||
           viewTab === "uscf" ||
           viewTab === "builder" ||
-          viewTab === "import" ||
           viewTab === "analysis" ||
           viewTab === "live" ? null : viewTab === "analytics" ? (
             <AnalyticsPanel
@@ -1356,16 +1352,26 @@ export default function HomePage() {
               </strong>
               <span style={{ fontSize: "0.88rem", maxWidth: "380px" }}>
                 {selectedRepId
-                  ? "All due cards for this repertoire are complete. Select another repertoire, spar against Maia-2, or analyze a played game."
-                  : "Import a PGN repertoire from the left panel to begin drilling, or open Import Games to fetch your Lichess & Chess.com games."}
+                  ? "All due cards for this repertoire are complete. Reset drills to practice again, spar against Maia-2, or analyze a played game."
+                  : "Import a PGN repertoire from the left panel to begin drilling, or open Repertoire Builder to fetch your Lichess & Chess.com games."}
               </span>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px", justifyContent: "center" }}>
+                {selectedRep && (
+                  <button
+                    type="button"
+                    className="btn-ghost accent"
+                    disabled={resettingDrills}
+                    onClick={handleResetDrillStudio}
+                  >
+                    {resettingDrills ? "Resetting..." : "↺ Reset Drills"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn-ghost accent"
-                  onClick={() => setViewTab("import")}
+                  className={selectedRep ? "btn-ghost" : "btn-ghost accent"}
+                  onClick={() => setViewTab("builder")}
                 >
-                  Import Online Games →
+                  Repertoire Builder →
                 </button>
                 <button
                   type="button"

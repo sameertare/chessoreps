@@ -124,6 +124,7 @@ export default function SwissPairingsPanel() {
     setSessionPlayers(null);
     setCommittedHistory([]);
     setBoardResults({});
+    setQuadResults({});
     setByeOverrides({});
     setRoundActionError(null);
     setCopiedNote(null);
@@ -134,6 +135,7 @@ export default function SwissPairingsPanel() {
     setSessionPlayers(null);
     setCommittedHistory([]);
     setBoardResults({});
+    setQuadResults({});
     setByeOverrides({});
     setRoundActionError(null);
     const quick = parseTournamentTable(nextText, targetRound);
@@ -241,7 +243,8 @@ export default function SwissPairingsPanel() {
     } catch {
       setCopiedNote("Clipboard blocked — use CSV download");
     }
-    setTimeout(() => setCopiedNote(null), 2500);
+    if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = setTimeout(() => setCopiedNote(null), 2500);
   };
 
   const downloadPairingsCsv = () => {
@@ -278,7 +281,7 @@ export default function SwissPairingsPanel() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

@@ -136,7 +136,7 @@ export default function GameAnalysisPanel({
   const cgContainerRef = useRef<HTMLDivElement | null>(null);
   const sfWorkerRef = useRef<Worker | null>(null);
   const maiaWorkerRef = useRef<Worker | null>(null);
-  const pendingEvalRef = useRef<((ev: StockfishEval) => void) | null>(null);
+  const pendingEvalRef = useRef<{ fen: string; resolve: (ev: StockfishEval) => void; cancel: () => void } | null>(null);
   const runIdRef = useRef(0);
 
   const [engineStatus, setEngineStatus] = useState<EngineStatus>({
@@ -265,6 +265,7 @@ export default function GameAnalysisPanel({
   useEffect(() => {
     if (externalPgn?.pgn) {
       runIdRef.current += 1;
+      pendingEvalRef.current?.cancel();
       pendingEvalRef.current = null;
       sfWorkerRef.current?.postMessage({ type: "stop" });
       setAnalyzing(false);
@@ -326,17 +327,18 @@ export default function GameAnalysisPanel({
           stockfishMessage: msg.message,
         }));
       } else if (msg.type === "bestmove") {
-        const resolver = pendingEvalRef.current;
-        pendingEvalRef.current = null;
-        if (resolver) {
-          resolver({
-            depth: msg.depth ?? 0,
-            scoreType: msg.scoreType ?? "cp",
-            scoreValue: msg.scoreValue ?? 0,
-            bestMoveUci: msg.bestMoveUci ?? null,
-            pv: msg.pv ?? [],
-          });
-        }
+        const pending = pendingEvalRef.current;
+        if (!pending) return;
+        if (msg.fen && msg.fen !== pending.fen) return;
+        pendingEvalRef.current?.cancel();
+      pendingEvalRef.current = null;
+        pending.resolve({
+          depth: msg.depth ?? 0,
+          scoreType: msg.scoreType ?? "cp",
+          scoreValue: msg.scoreValue ?? 0,
+          bestMoveUci: msg.bestMoveUci ?? null,
+          pv: msg.pv ?? [],
+        });
       }
     };
 
@@ -371,6 +373,7 @@ export default function GameAnalysisPanel({
 
     return () => {
       runIdRef.current += 1;
+      pendingEvalRef.current?.cancel();
       pendingEvalRef.current = null;
       sfWorker.terminate();
       maiaWorker.terminate();
@@ -391,9 +394,15 @@ export default function GameAnalysisPanel({
           return;
         }
         const turn: "w" | "b" = fen.split(/\s+/)[1] === "b" ? "b" : "w";
-        pendingEvalRef.current = (rawEval) => {
-          const normalized = normalizeScoreForWhite(rawEval, turn) ?? rawEval;
-          resolve(normalized);
+        pendingEvalRef.current = {
+          fen,
+          resolve: (rawEval) => {
+            const normalized = normalizeScoreForWhite(rawEval, turn) ?? rawEval;
+            resolve(normalized);
+          },
+          cancel: () => {
+            reject(new Error("Analysis cancelled"));
+          },
         };
         worker.postMessage({ type: "analyze", fen, depth: targetDepth });
       });
@@ -403,6 +412,7 @@ export default function GameAnalysisPanel({
 
   const handleStop = () => {
     runIdRef.current += 1;
+    pendingEvalRef.current?.cancel();
     pendingEvalRef.current = null;
     if (sfWorkerRef.current) {
       sfWorkerRef.current.postMessage({ type: "stop" });
@@ -1157,7 +1167,7 @@ export default function GameAnalysisPanel({
                       document.body.appendChild(a);
                       a.click();
                       a.remove();
-                      URL.revokeObjectURL(url);
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                       setMarkdownCopiedNote(`Saved ${markdownReport.filename}`);
                       setTimeout(() => setMarkdownCopiedNote(null), 3000);
                     }}
@@ -1564,10 +1574,8 @@ export default function GameAnalysisPanel({
                               className="btn-ghost"
                               style={{ padding: "6px 12px", fontSize: "0.8rem" }}
                               onClick={() => {
-                                setActiveGameIdx(m.gameIndex);
-                                setSelectedIdx(m.ply - 1);
                                 setPvStepIdx(null);
-                                setReportTab("board");
+                                jumpToMoment(m);
                               }}
                             >
                               Inspect on Board
@@ -2239,7 +2247,7 @@ export default function GameAnalysisPanel({
                         document.body.appendChild(a);
                         a.click();
                         a.remove();
-                        URL.revokeObjectURL(url);
+                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                       }}
                     >
                       ⬇ Download Sparring Study ({trainingStudy.chaptersCount} ch.)
@@ -2691,7 +2699,15 @@ export default function GameAnalysisPanel({
                       {CLASS_BADGE[activeMove.classification].label}
                     </span>
                     <span className="mono" style={{ fontSize: "0.74rem", color: "var(--muted)" }}>
-                      Win% {Math.round(activeMove.winPctBefore)}% → {Math.round(activeMove.winPctAfter)}%
+                      Win%{" "}
+                      {Math.round(
+                        activeMove.color === "w" ? activeMove.winPctBefore : 100 - activeMove.winPctBefore
+                      )}
+                      % →{" "}
+                      {Math.round(
+                        activeMove.color === "w" ? activeMove.winPctAfter : 100 - activeMove.winPctAfter
+                      )}
+                      %
                       {activeMove.winLoss >= 1 ? ` (-${activeMove.winLoss.toFixed(1)}%)` : ""}
                       {activeMove.cpLoss > 0 ? ` · -${activeMove.cpLoss} cp` : ""}
                     </span>
@@ -3060,7 +3076,7 @@ export default function GameAnalysisPanel({
                     document.body.appendChild(a);
                     a.click();
                     a.remove();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                     setMarkdownCopiedNote(`Saved ${markdownReport.filename}`);
                     setTimeout(() => setMarkdownCopiedNote(null), 3000);
                   }}

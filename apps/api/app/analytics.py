@@ -5,7 +5,11 @@ from typing import Any
 
 def _parse_card_state(raw: Any) -> dict[str, Any]:
     if isinstance(raw, str):
-        return json.loads(raw)
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except (json.JSONDecodeError, TypeError):
+            return {}
     if isinstance(raw, dict):
         return raw
     return {}

@@ -71,7 +71,10 @@ def parse_lichess_ndjson(
     for line in raw_ndjson.splitlines():
         if not line.strip():
             continue
-        item = json.loads(line)
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
         variant = str(item.get("variant") or "standard").lower()
         if variant != "standard":
             continue
@@ -230,7 +233,7 @@ def fetch_external_games(
         raise ValueError("Username is required.")
     since_dt = parse_since_date(since_date)
     allowed_tc = normalize_time_controls(time_controls)
-    encoded = urllib.parse.quote(clean_user)
+    encoded = urllib.parse.quote(clean_user, safe="")
 
     if platform == "lichess":
         params: dict[str, str] = {

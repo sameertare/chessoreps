@@ -23,7 +23,13 @@ function parseUciInfo(line: string): void {
   const mateMatch = line.match(/\bscore mate (-?\d+)/);
   const pvMatch = line.match(/\bpv (.+)$/);
 
-  if (depthMatch) currentDepth = Number(depthMatch[1]);
+  if (depthMatch) {
+    const nextDepth = Number(depthMatch[1]);
+    if (nextDepth !== currentDepth) {
+      currentDepth = nextDepth;
+      currentPv = [];
+    }
+  }
   if (cpMatch) {
     currentScoreType = "cp";
     currentScoreValue = Number(cpMatch[1]);
@@ -39,6 +45,14 @@ function parseUciInfo(line: string): void {
 }
 
 async function initStockfish(): Promise<void> {
+  if (engineWorker && ready) {
+    self.postMessage({ type: "status", status: "ready" });
+    return;
+  }
+  if (engineWorker) {
+    engineWorker.terminate();
+    engineWorker = null;
+  }
   self.postMessage({ type: "status", status: "loading" });
 
   try {
@@ -80,7 +94,8 @@ async function initStockfish(): Promise<void> {
           ignoreNextBestmove -= 1;
           return;
         }
-        const bestMoveUci = line.split(/\s+/)[1] ?? null;
+        const rawBest = line.split(/\s+/)[1];
+        const bestMoveUci = rawBest && rawBest !== "(none)" ? rawBest : null;
         self.postMessage({
           type: "bestmove",
           fen: currentFen,

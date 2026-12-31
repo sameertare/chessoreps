@@ -42,8 +42,21 @@ interface OrtLikeModule {
 let session: OrtLikeSession | null = null;
 let ortModule: OrtLikeModule | null = null;
 let modelReady = false;
+let initInFlight = false;
+let inferenceRunning = false;
+let pendingAnalyze: {
+  fen: string;
+  elo: MaiaEloBucket;
+  legalMoves: Array<{ uci: string; san: string }>;
+} | null = null;
 
 async function initMaia(): Promise<void> {
+  if (modelReady) {
+    self.postMessage({ type: "status", status: "ready" });
+    return;
+  }
+  if (initInFlight) return;
+  initInFlight = true;
   self.postMessage({
     type: "status",
     status: "loading",
@@ -91,6 +104,8 @@ async function initMaia(): Promise<void> {
       status: "error",
       message: err instanceof Error ? err.message : "Failed to initialize Maia-2 ONNX session",
     });
+  } finally {
+    initInFlight = false;
   }
 }
 
@@ -136,8 +151,8 @@ async function analyzePosition(
 
     const valueOut = outputs.logits_value?.data;
     let sideToMoveWinProb: number | undefined;
-    if (valueOut && valueOut.length > 0) {
-      sideToMoveWinProb = Math.min(1, Math.max(0, valueOut[0] / 2 + 0.5));
+    if (valueOut && valueOut.length > 0 && Number.isFinite(valueOut[0])) {
+      sideToMoveWinProb = 1 / (1 + Math.exp(-valueOut[0]));
     }
 
     self.postMessage({
@@ -156,6 +171,20 @@ async function analyzePosition(
   }
 }
 
+async function drainAnalyzeQueue(): Promise<void> {
+  if (inferenceRunning) return;
+  inferenceRunning = true;
+  try {
+    while (pendingAnalyze) {
+      const next = pendingAnalyze;
+      pendingAnalyze = null;
+      await analyzePosition(next.fen, next.elo, next.legalMoves);
+    }
+  } finally {
+    inferenceRunning = false;
+  }
+}
+
 self.onmessage = async (event: MessageEvent<MaiaWorkerMessage>) => {
   const msg = event.data;
   if (msg.type === "init") {
@@ -163,6 +192,7 @@ self.onmessage = async (event: MessageEvent<MaiaWorkerMessage>) => {
     return;
   }
   if (msg.type === "analyze" && msg.fen && msg.elo && msg.legalMoves) {
-    await analyzePosition(msg.fen, msg.elo, msg.legalMoves);
+    pendingAnalyze = { fen: msg.fen, elo: msg.elo, legalMoves: msg.legalMoves };
+    void drainAnalyzeQueue();
   }
 };

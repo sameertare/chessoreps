@@ -105,6 +105,7 @@ export function estimateFideRating(input: FideEstimateInput): FideEstimateResult
   const scoreDiff = clampedScore - expectedScore;
   const ratingDelta = Math.round(kFactor * scoreDiff * 10) / 10;
   const newRating = Math.max(1000, Math.round(current + ratingDelta));
+  const appliedDelta = newRating - Math.round(current);
   const performanceRating =
     gamesCount > 0 ? avgOpponentRating + fideDpFromScorePct(clampedScore / gamesCount) : 0;
 
@@ -116,7 +117,7 @@ export function estimateFideRating(input: FideEstimateInput): FideEstimateResult
     scoreDiff: Math.round(scoreDiff * 100) / 100,
     kFactor,
     kReason: reason,
-    ratingDelta: Math.round(ratingDelta),
+    ratingDelta: appliedDelta,
     newRating,
     avgOpponentRating,
     performanceRating,

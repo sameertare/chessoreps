@@ -143,14 +143,19 @@ export function computeTournamentPerformanceRating(
 
 export function estimateUscfRating(input: UscfEstimatorInput): UscfEstimatorResult {
   const m = input.opponentRatings.length;
-  const priorGames = Math.max(0, Math.round(input.totalGamesPlayed));
-  const clampedScore = Math.max(0, Math.min(m, input.score));
-  const requestedFloor = Math.max(100, Math.round(input.ratingFloor || 100));
+  const safeTotalGames = Number.isFinite(input.totalGamesPlayed) ? input.totalGamesPlayed : 0;
+  const safeScore = Number.isFinite(input.score) ? input.score : 0;
+  const safeCurrent = Number.isFinite(input.currentRating) ? input.currentRating : 1200;
+  const safeFloor = Number.isFinite(input.ratingFloor) ? input.ratingFloor : 100;
+  const safeAge = Number.isFinite(input.age) ? input.age : 26;
+  const priorGames = Math.max(0, Math.round(safeTotalGames));
+  const clampedScore = Math.max(0, Math.min(m, safeScore));
+  const requestedFloor = Math.max(100, Math.round(safeFloor || 100));
 
   const preEventRating =
     input.isUnrated || priorGames === 0
-      ? computeAgeInitialRating(input.age)
-      : Math.max(100, Math.round(input.currentRating));
+      ? computeAgeInitialRating(safeAge)
+      : Math.max(100, Math.round(safeCurrent));
   const effectiveFloor = Math.min(requestedFloor, preEventRating);
 
   const nStar = computeNStar(preEventRating);
