@@ -330,8 +330,7 @@ export default function GameAnalysisPanel({
         const pending = pendingEvalRef.current;
         if (!pending) return;
         if (msg.fen && msg.fen !== pending.fen) return;
-        pendingEvalRef.current?.cancel();
-      pendingEvalRef.current = null;
+        pendingEvalRef.current = null;
         pending.resolve({
           depth: msg.depth ?? 0,
           scoreType: msg.scoreType ?? "cp",

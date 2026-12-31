@@ -838,14 +838,16 @@ export default function HomePage() {
                   <span>Repertoires</span>
                   <span className="badge mono">{repertoires.length}</span>
                 </h2>
-                <button
-                  type="button"
-                  className="btn-ghost accent"
-                  style={{ padding: "4px 9px", fontSize: "0.75rem" }}
-                  onClick={() => setShowImportPgn((v) => !v)}
-                >
-                  {showImportPgn ? "Close" : "+ Import PGN"}
-                </button>
+                {repertoires.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-ghost accent"
+                    style={{ padding: "4px 9px", fontSize: "0.75rem" }}
+                    onClick={() => setShowImportPgn((v) => !v)}
+                  >
+                    {showImportPgn ? "Close" : "+ Import PGN"}
+                  </button>
+                )}
               </div>
 
               {repertoires.length === 0 ? (
