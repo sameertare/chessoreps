@@ -3217,28 +3217,120 @@ export default function GameAnalysisPanel({
             </div>
           )}
 
-          <div style={{ display: "grid", gap: "8px" }}>
+          <div style={{ display: "grid", gap: "10px" }}>
             <strong style={{ fontSize: "0.84rem" }}>Resources to Fix the Issues</strong>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: "8px",
-              }}
-            >
-              {executiveSummary.resources.map((res) => (
-                <div
-                  key={res.url}
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: "var(--radius-sm)",
-                    border: "1px solid var(--border)",
-                    background: "var(--bg)",
-                    display: "grid",
-                    gap: "4px",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+            {executiveSummary.resourcesByGame.length > 0 ? (
+              <div style={{ display: "grid", gap: "10px" }}>
+                {executiveSummary.resourcesByGame.map((group) => (
+                  <div
+                    key={`res-game-${group.gameIndex}`}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "var(--radius-sm)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-inset)",
+                      display: "grid",
+                      gap: "8px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "6px",
+                        borderBottom: "1px solid var(--border)",
+                        paddingBottom: "6px",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <span className="badge eco mono" style={{ fontSize: "0.7rem" }}>
+                          G{group.gameIndex + 1}
+                        </span>
+                        <strong style={{ fontSize: "0.84rem" }}>
+                          {group.title}
+                        </strong>
+                        {group.opening && (
+                          <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>
+                            {group.opening}
+                          </span>
+                        )}
+                      </div>
+                      {group.resultDisplay && (
+                        <span className="badge mono" style={{ fontSize: "0.7rem" }}>
+                          {group.resultDisplay}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                        gap: "8px",
+                      }}
+                    >
+                      {group.resources.map((res) => (
+                        <div
+                          key={`${group.gameIndex}-${res.url}`}
+                          style={{
+                            padding: "9px 11px",
+                            borderRadius: "var(--radius-sm)",
+                            border: "1px solid var(--border)",
+                            background: "var(--bg)",
+                            display: "grid",
+                            gap: "4px",
+                          }}
+                        >
+                          <a
+                            href={res.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              color: "var(--accent)",
+                              fontWeight: 600,
+                              fontSize: "0.8rem",
+                              textDecoration: "none",
+                            }}
+                          >
+                            {res.label} ↗
+                          </a>
+                          <div style={{ fontSize: "0.7rem", color: "var(--muted)" }}>
+                            Targets: {res.issues.join(" · ")}
+                            {res.games.length > 0 ? (
+                              <span className="mono"> · Moves: {res.games.join(", ")}</span>
+                            ) : null}
+                          </div>
+                          <div style={{ fontSize: "0.75rem", color: "var(--text-soft)", lineHeight: 1.4 }}>
+                            {res.actionTip}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                  gap: "8px",
+                }}
+              >
+                {executiveSummary.resources.map((res) => (
+                  <div
+                    key={res.url}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "var(--radius-sm)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg)",
+                      display: "grid",
+                      gap: "4px",
+                    }}
+                  >
                     <a
                       href={res.url}
                       target="_blank"
@@ -3252,16 +3344,16 @@ export default function GameAnalysisPanel({
                     >
                       {res.label} ↗
                     </a>
+                    <div style={{ fontSize: "0.7rem", color: "var(--muted)" }}>
+                      Targets: {res.issues.join(" · ")}
+                    </div>
+                    <div style={{ fontSize: "0.76rem", color: "var(--text-soft)", lineHeight: 1.4 }}>
+                      {res.actionTip}
+                    </div>
                   </div>
-                  <div style={{ fontSize: "0.7rem", color: "var(--muted)" }}>
-                    Targets: {res.issues.join(" · ")}
-                  </div>
-                  <div style={{ fontSize: "0.76rem", color: "var(--text-soft)", lineHeight: 1.4 }}>
-                    {res.actionTip}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

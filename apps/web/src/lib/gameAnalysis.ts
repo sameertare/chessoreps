@@ -298,6 +298,7 @@ export interface ExecutiveSummaryResource {
   label: string;
   url: string;
   issues: string[];
+  games: string[];
   actionTip: string;
 }
 
@@ -330,6 +331,15 @@ export interface ExecutiveSummaryDetailedIssue {
   examples: ExecutiveSummaryIssueExample[];
 }
 
+export interface ExecutiveSummaryGameResourceGroup {
+  gameIndex: number;
+  title: string;
+  opponentName: string;
+  opening: string;
+  resultDisplay: string;
+  resources: ExecutiveSummaryResource[];
+}
+
 export interface ExecutiveSummary {
   headline: string;
   keyFindings: string[];
@@ -338,6 +348,7 @@ export interface ExecutiveSummary {
   detailedPriorityIssues: ExecutiveSummaryDetailedIssue[];
   gameFindings: ExecutiveSummaryGameFinding[];
   resources: ExecutiveSummaryResource[];
+  resourcesByGame: ExecutiveSummaryGameResourceGroup[];
 }
 
 export const SAMPLE_GAME_PGN = `[Event "Caro-Kann Practice Game"]
@@ -2081,17 +2092,24 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
   const resourceMap = new Map<string, ExecutiveSummaryResource>();
   for (const opp of report.trainingOpportunities) {
     const tip = opp.howToFix[0] ?? opp.actionHint;
+    const gameRef = opp.moment
+      ? formatMomentRef(opp.moment, false)
+      : null;
     for (const r of opp.resources) {
       const existing = resourceMap.get(r.url);
       if (existing) {
         if (!existing.issues.includes(opp.category)) {
           existing.issues.push(opp.category);
         }
+        if (gameRef && !existing.games.includes(gameRef)) {
+          existing.games.push(gameRef);
+        }
       } else {
         resourceMap.set(r.url, {
           label: r.label,
           url: r.url,
           issues: [opp.category],
+          games: gameRef ? [gameRef] : [],
           actionTip: tip,
         });
       }
@@ -2104,24 +2122,71 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
       label: "Lichess Opening Explorer",
       url: "https://lichess.org/opening",
       issues: ["Opening Review"],
+      games: [],
       actionTip: "Compare your game lines against master and club games to spot early deviations.",
     },
     {
       label: "Lichess Tactical Puzzles",
       url: "https://lichess.org/training",
       issues: ["Tactics & Blunder Prevention"],
+      games: [],
       actionTip: "Drill daily forcing moves (checks, captures, threats) to cut down blunders.",
     },
     {
       label: "Lichess Endgame Practice",
       url: "https://lichess.org/training/endgame",
       issues: ["Endgame Conversion"],
+      games: [],
       actionTip: "Practice pawn, rook, and minor-piece conversions from your recurring endgame types.",
     },
   ];
 
   const resources =
     resourceMap.size > 0 ? Array.from(resourceMap.values()) : fallbackResources;
+
+  // Group deduplicated resources per game that actually had issues
+  const perGameMap = new Map<number, Map<string, ExecutiveSummaryResource>>();
+  for (const opp of report.trainingOpportunities) {
+    if (!opp.moment) continue;
+    const gIdx = opp.moment.gameIndex;
+    const moveTag = `${opp.moment.color === "w" ? `${opp.moment.moveNum}.` : `${opp.moment.moveNum}...`}${opp.moment.san}`;
+    const tip = opp.howToFix[0] ?? opp.actionHint;
+    let gResMap = perGameMap.get(gIdx);
+    if (!gResMap) {
+      gResMap = new Map<string, ExecutiveSummaryResource>();
+      perGameMap.set(gIdx, gResMap);
+    }
+    for (const r of opp.resources) {
+      const existing = gResMap.get(r.url);
+      if (existing) {
+        if (!existing.issues.includes(opp.category)) existing.issues.push(opp.category);
+        if (!existing.games.includes(moveTag)) existing.games.push(moveTag);
+      } else {
+        gResMap.set(r.url, {
+          label: r.label,
+          url: r.url,
+          issues: [opp.category],
+          games: [moveTag],
+          actionTip: tip,
+        });
+      }
+    }
+  }
+
+  const findingByGameIdx = new Map(gameFindings.map((gf) => [gf.gameIndex, gf]));
+  const resourcesByGame: ExecutiveSummaryGameResourceGroup[] = Array.from(perGameMap.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([gIdx, resMap]) => {
+      const gf = findingByGameIdx.get(gIdx);
+      return {
+        gameIndex: gIdx,
+        title: gf?.title ?? `Game ${gIdx + 1}`,
+        opponentName: gf?.opponentName ?? "Opponent",
+        opening: gf?.opening ?? "",
+        resultDisplay: gf?.resultDisplay ?? "",
+        resources: Array.from(resMap.values()),
+      };
+    });
 
   return {
     headline,
@@ -2131,6 +2196,7 @@ export function buildExecutiveSummary(report: StudyAnalysisReport): ExecutiveSum
     detailedPriorityIssues,
     gameFindings,
     resources,
+    resourcesByGame,
   };
 }
 
