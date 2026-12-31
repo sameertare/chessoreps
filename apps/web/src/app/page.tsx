@@ -136,24 +136,51 @@ export default function HomePage() {
     }
   }, [layout]);
 
+  const clearLocalUserSession = useCallback(() => {
+    setRepertoires([]);
+    setSelectedRepId(null);
+    setDueCards([]);
+    setTreeNodes([]);
+    setCustomSparPos(null);
+    setLoadedDueRepId(null);
+    setLineReplyNote(null);
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith("firstmove.spar.") || key === "firstmove.dailyPlan.v1")) {
+          toRemove.push(key);
+        }
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   const fetchCurrentUser = useCallback(async () => {
     try {
       const res = await apiFetch("/api/auth/me");
       if (res.status === 401) {
         setStoredToken(null);
-        setAuthUser({ username: "local", authenticated: false });
+        setAuthUser({ username: "guest", authenticated: false });
+        clearLocalUserSession();
         return;
       }
       if (!res.ok) return;
       const data = await res.json();
+      const isAuth = Boolean(data.authenticated);
       setAuthUser({
-        username: data.username ?? "local",
-        authenticated: Boolean(data.authenticated),
+        username: isAuth ? data.username : "guest",
+        authenticated: isAuth,
       });
+      if (!isAuth) {
+        clearLocalUserSession();
+      }
     } catch {
       // Backend may not be running yet
     }
-  }, []);
+  }, [clearLocalUserSession]);
 
   const fetchRepertoires = useCallback(async () => {
     try {
@@ -433,12 +460,10 @@ export default function HomePage() {
       }
       const data = await res.json();
       setStoredToken(data.access_token);
+      clearLocalUserSession();
       setAuthUser({ username: data.user.username, authenticated: true });
       setShowAuthBox(false);
       setAuthPassword("");
-      setSelectedRepId(null);
-      setDueCards([]);
-      setTreeNodes([]);
       setStatusMessage(`Signed in as @${data.user.username}.`);
       setRepRefreshKey((k) => k + 1);
       await fetchRepertoires();
@@ -451,13 +476,10 @@ export default function HomePage() {
 
   const handleSignOut = async () => {
     setStoredToken(null);
-    setAuthUser({ username: "local", authenticated: false });
-    setSelectedRepId(null);
-    setDueCards([]);
-    setTreeNodes([]);
-    setStatusMessage("Switched back to local profile.");
+    setAuthUser({ username: "guest", authenticated: false });
+    clearLocalUserSession();
+    setStatusMessage("Signed out — session cleared.");
     setRepRefreshKey((k) => k + 1);
-    await fetchRepertoires();
   };
 
   const currentCard = dueCards[0] ?? null;

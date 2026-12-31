@@ -65,8 +65,13 @@ def _effective_user_id(
     auth_user_id: UUID | None,
     explicit_user_id: UUID | None = None,
 ) -> UUID:
-    del explicit_user_id  # Unauthenticated requests always use DEFAULT_USER_ID; never trust client-supplied user_id
-    return auth_user_id or DEFAULT_USER_ID
+    del explicit_user_id
+    if auth_user_id is not None:
+        return auth_user_id
+    raise HTTPException(
+        status_code=401,
+        detail="Sign in required to access private repertoires and progress.",
+    )
 
 
 async def _apply_migrations() -> None:
@@ -362,17 +367,18 @@ async def login_user(req: AuthCredentialsRequest) -> dict:
 async def get_current_user(
     auth_user_id: UUID | None = Depends(resolve_user_id_from_header),
 ) -> dict:
-    uid = _effective_user_id(auth_user_id)
+    if auth_user_id is None:
+        return {"id": None, "username": "guest", "authenticated": False}
     async with get_conn() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("SELECT id, username FROM users WHERE id = %s", (uid,))
+            await cur.execute("SELECT id, username FROM users WHERE id = %s", (auth_user_id,))
             row = await cur.fetchone()
     if row is None:
-        return {"id": str(uid), "username": "local", "authenticated": auth_user_id is not None}
+        raise HTTPException(status_code=401, detail="Account no longer exists.")
     return {
         "id": str(row["id"]),
         "username": row["username"],
-        "authenticated": auth_user_id is not None,
+        "authenticated": True,
     }
 
 
@@ -515,7 +521,11 @@ async def build_external_games_tree(
     req: ExternalGamesTreeRequest,
     auth_user_id: UUID | None = Depends(resolve_user_id_from_header),
 ) -> dict:
-    effective_user = _effective_user_id(auth_user_id, req.user_id)
+    effective_user = (
+        _effective_user_id(auth_user_id, req.user_id)
+        if req.save_as_repertoire
+        else None
+    )
     if req.side == "both" and req.save_as_repertoire:
         raise HTTPException(
             status_code=400,
@@ -614,6 +624,8 @@ async def list_repertoires(
     user_id: UUID = Query(DEFAULT_USER_ID),
     auth_user_id: UUID | None = Depends(resolve_user_id_from_header),
 ) -> list[dict]:
+    if auth_user_id is None:
+        return []
     effective_user = _effective_user_id(auth_user_id, user_id)
     now = datetime.now(timezone.utc)
     async with get_conn() as conn:
@@ -1581,6 +1593,8 @@ async def get_fsrs_analytics(
     repertoire_id: UUID | None = Query(None),
     auth_user_id: UUID | None = Depends(resolve_user_id_from_header),
 ) -> dict:
+    if auth_user_id is None:
+        return compute_fsrs_analytics([])
     effective_user = _effective_user_id(auth_user_id, user_id)
     now = datetime.now(timezone.utc)
     async with get_conn() as conn:
